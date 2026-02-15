@@ -133,6 +133,9 @@ class Command(BaseCommand):
 
     def parse_persona_metadata(self, section, name, slug):
         """Extract persona metadata from markdown tables."""
+        # Remove commas from daily_requests (e.g., "4,000" -> "4000")
+        daily_requests_str = self.extract_table_value(section, "Daily Requests").replace(",", "")
+
         data = {
             "name": name,
             "slug": slug,
@@ -144,7 +147,7 @@ class Command(BaseCommand):
             "pain_point": self.extract_table_value(section, "Pain Point"),
             "plan": self.extract_table_value(section, "Plan"),
             "prompt_logging": True,  # All personas have this enabled
-            "daily_requests": int(self.extract_table_value(section, "Daily Requests")),
+            "daily_requests": int(daily_requests_str),
             "default_days": int(self.extract_table_value(section, "Default Days")),
             "preto_api_key": self.extract_table_value(section, "Preto API Key"),
             "anthropic_api_key": self.extract_table_value(section, "Anthropic API Key"),
@@ -220,13 +223,17 @@ class Command(BaseCommand):
             # Skip "REMAINS OPENAI" suffix
             feature_name = re.sub(r'\s*\(REMAINS OPENAI.*?\)', '', feature_name)
 
+            # Extract weight and remove % symbol if present
+            weight_str = self.extract_table_value(feat_section, "Weight")
+            weight = int(weight_str.rstrip('%').strip())
+
             feature_data = {
                 "name": feature_name,
                 "tag": self.extract_table_value(feat_section, "Tag"),
                 "provider": self.extract_table_value(feat_section, "Provider"),
                 "endpoint": self.extract_table_value(feat_section, "Endpoint"),
                 "model": self.extract_table_value(feat_section, "Model"),
-                "weight": int(self.extract_table_value(feat_section, "Weight")),
+                "weight": weight,
                 "streaming": self.extract_table_value(feat_section, "Streaming").lower() in ["yes", "✅ yes", "true"],
                 "is_active": True,
             }
@@ -250,8 +257,9 @@ class Command(BaseCommand):
             feature_data["duplicate_enabled"] = dup_enabled.lower() in ["yes", "✅ yes", "true"]
 
             dup_rate = self.extract_table_value(feat_section, "Duplicate Rate")
-            if dup_rate:
-                feature_data["duplicate_rate"] = int(dup_rate)
+            if dup_rate and dup_rate != "0":
+                # Remove % symbol if present
+                feature_data["duplicate_rate"] = int(dup_rate.rstrip('%').strip())
 
             # Anti-patterns JSON
             feature_data["anti_patterns"] = self.extract_json_field(feat_section, "Anti-Patterns", after="**Anti-Patterns:**")
