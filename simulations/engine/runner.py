@@ -1,0 +1,529 @@
+"""Simulation runner - Main orchestrator for executing persona traffic patterns.
+
+Responsibilities:
+1. Load persona + features + prompts + variables from PostgreSQL
+2. Calculate per-feature request counts based on weights and daily target
+3. Build full request list (daily_requests × days)
+4. Apply duplicate injection per feature
+5. Apply error injection across all features
+6. Execute requests with concurrency control (asyncio + httpx.AsyncClient)
+7. Handle both standard and streaming requests (GAP 4)
+8. Track results per feature
+9. Update SimulationRun model with results
+10. Generate summary report
+"""
+
+import asyncio
+import json
+import random
+import time
+from typing import Any
+
+import httpx
+
+from personas.models import Feature, Persona, PromptTemplate, Variable
+from simulations.engine.duplicate_injector import inject_duplicates
+from simulations.engine.error_injector import inject_errors
+from simulations.engine.request_builder import (
+    build_anthropic_messages_request,
+    build_openai_chat_request,
+    build_openai_embeddings_request,
+    select_random_environment,
+    select_random_user_id,
+)
+from simulations.engine.traffic_shaper import shape_traffic
+from simulations.engine.variable_resolver import resolve_env_var, resolve_template
+from simulations.models import SimulationRun
+
+
+class SimulationRunner:
+    """Executes a simulation run."""
+
+    def __init__(self, run: SimulationRun):
+        """Initialize runner with a SimulationRun instance.
+
+        Args:
+            run: SimulationRun model instance
+        """
+        self.run = run
+        self.persona: Persona | None = None
+        self.features: list[Feature] = []
+        self.results: dict[str, dict[str, Any]] = {}
+        self.error_count = 0
+        self.success_count = 0
+
+    async def execute(self) -> None:
+        """Main execution method - orchestrates the entire simulation."""
+        print(f"\n=== Starting Simulation Run #{self.run.id} ===")
+        print(f"Persona: {self.run.persona.name}")
+        print(f"Duration: {self.run.days} days")
+        print(f"Concurrency: {self.run.concurrency}")
+        print(f"Proxy: {self.run.proxy_url}\n")
+
+        # Mark run as running
+        self.run.mark_running()
+
+        try:
+            # 1. Load persona data
+            await self._load_persona_data()
+
+            # 2. Build request list
+            requests = await self._build_request_list()
+            print(f"Total requests to send: {len(requests)}\n")
+            self.run.total_requests = len(requests)
+            self.run.save(update_fields=["total_requests"])
+
+            # 3. Execute requests with concurrency control
+            await self._execute_requests(requests)
+
+            # 4. Update run with results
+            await self._save_results()
+
+            # 5. Mark run as completed
+            self.run.mark_completed()
+
+            print(f"\n=== Simulation Run #{self.run.id} Completed ===")
+            print(f"Total requests: {self.run.total_requests}")
+            print(f"Successful: {self.run.successful_requests}")
+            print(f"Failed: {self.run.failed_requests}")
+            print(f"Duration: {self.run.duration_seconds}s")
+
+        except Exception as e:
+            error_msg = f"Simulation failed: {str(e)}"
+            print(f"\n❌ {error_msg}")
+            self.run.mark_failed(error_msg)
+            raise
+
+    async def _load_persona_data(self) -> None:
+        """Load persona, features, prompts, and variables from database."""
+        print("Loading persona data...")
+        self.persona = await asyncio.to_thread(
+            lambda: Persona.objects.prefetch_related(
+                "features__prompts", "features__variables"
+            ).get(id=self.run.persona_id)
+        )
+
+        # Load active features (apply feature_filter if set)
+        features = await asyncio.to_thread(
+            lambda: list(
+                Feature.objects.filter(persona=self.persona, is_active=True).prefetch_related(
+                    "prompts", "variables"
+                )
+            )
+        )
+
+        # Apply feature filter if specified
+        if self.run.feature_filter:
+            features = [f for f in features if f.tag in self.run.feature_filter]
+
+        if not features:
+            raise ValueError("No active features found for this persona")
+
+        self.features = features
+
+        # Validate feature weights sum to 100
+        total_weight = sum(f.weight for f in features)
+        if total_weight != 100:
+            print(
+                f"⚠️  Warning: Feature weights sum to {total_weight}, not 100. "
+                f"Distribution may be skewed."
+            )
+
+        print(f"Loaded {len(features)} active features")
+        for f in features:
+            prompts_count = await asyncio.to_thread(
+                lambda: f.prompts.filter(is_active=True).count()
+            )
+            variables_count = await asyncio.to_thread(lambda: f.variables.count())
+            print(
+                f"  - {f.tag}: {f.weight}% weight, {prompts_count} prompts, "
+                f"{variables_count} variables"
+            )
+
+    async def _build_request_list(self) -> list[dict[str, Any]]:
+        """Build list of requests to execute.
+
+        Returns:
+            List of request dicts with 'feature', 'prompt', 'variables'
+        """
+        print("\nBuilding request list...")
+
+        # Calculate total requests
+        total_requests = self.persona.daily_requests * self.run.days
+
+        # Calculate requests per feature based on weights
+        feature_requests: dict[str, int] = {}
+        remaining = total_requests
+        for i, feature in enumerate(self.features):
+            if i == len(self.features) - 1:
+                # Last feature gets remaining requests (handles rounding)
+                count = remaining
+            else:
+                count = int(total_requests * (feature.weight / 100))
+                remaining -= count
+            feature_requests[feature.tag] = count
+
+        # Use traffic shaper to schedule requests
+        scheduled = shape_traffic(feature_requests, mode="burst")
+
+        # Build actual request objects
+        requests = []
+        for sched_req in scheduled:
+            feature = next(f for f in self.features if f.tag == sched_req.feature_tag)
+
+            # Select random prompt template (exclude duplicate pool for now)
+            prompts = await asyncio.to_thread(
+                lambda: list(
+                    feature.prompts.filter(is_active=True, is_duplicate_pool=False)
+                )
+            )
+            if not prompts:
+                print(f"⚠️  Warning: No prompts found for feature {feature.tag}, skipping")
+                continue
+
+            prompt_template = random.choice(prompts)
+
+            # Load variables for this feature
+            variables = await asyncio.to_thread(lambda: list(feature.variables.all()))
+            variable_map = {
+                v.name: (v.variable_type, v.config) for v in variables
+            }
+
+            requests.append(
+                {
+                    "index": sched_req.index,
+                    "feature": feature,
+                    "prompt_template": prompt_template,
+                    "variables": variable_map,
+                }
+            )
+
+        # Apply duplicate injection
+        requests = await self._apply_duplicate_injection(requests)
+
+        # Apply error injection
+        requests = await self._apply_error_injection(requests)
+
+        return requests
+
+    async def _apply_duplicate_injection(
+        self, requests: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Apply duplicate injection to requests based on feature config."""
+        # Group requests by feature
+        requests_by_feature: dict[str, list[dict[str, Any]]] = {}
+        for req in requests:
+            feature_tag = req["feature"].tag
+            if feature_tag not in requests_by_feature:
+                requests_by_feature[feature_tag] = []
+            requests_by_feature[feature_tag].append(req)
+
+        # Apply duplicate injection per feature
+        modified_requests = []
+        for feature in self.features:
+            feature_reqs = requests_by_feature.get(feature.tag, [])
+            if not feature_reqs:
+                continue
+
+            if feature.duplicate_enabled and feature.duplicate_rate > 0:
+                # Get duplicate pool prompts
+                duplicate_pool = await asyncio.to_thread(
+                    lambda: list(
+                        feature.prompts.filter(is_active=True, is_duplicate_pool=True)
+                    )
+                )
+
+                if duplicate_pool:
+                    # Inject duplicates using the duplicate_injector
+                    modified = inject_duplicates(
+                        feature_reqs,
+                        feature.duplicate_rate,
+                        duplicate_pool,
+                    )
+                    modified_requests.extend(modified)
+                    print(
+                        f"  Applied duplicate injection to {feature.tag}: "
+                        f"{int(len(feature_reqs) * feature.duplicate_rate)} duplicates"
+                    )
+                else:
+                    print(
+                        f"  ⚠️  Duplicate injection enabled for {feature.tag} "
+                        f"but no duplicate_pool prompts found"
+                    )
+                    modified_requests.extend(feature_reqs)
+            else:
+                modified_requests.extend(feature_reqs)
+
+        return modified_requests
+
+    async def _apply_error_injection(
+        self, requests: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Apply error injection to requests based on persona config."""
+        if not self.persona.error_injection:
+            return requests
+
+        # Inject errors using the error_injector
+        modified = inject_errors(requests, self.persona.error_injection)
+        print(f"  Applied error injection: {self.persona.error_injection}")
+        return modified
+
+    async def _execute_requests(self, requests: list[dict[str, Any]]) -> None:
+        """Execute requests with concurrency control.
+
+        Args:
+            requests: List of request dicts to execute
+        """
+        print(f"\nExecuting {len(requests)} requests with concurrency {self.run.concurrency}...")
+
+        # Initialize results tracking
+        for feature in self.features:
+            self.results[feature.tag] = {
+                "requests": 0,
+                "success": 0,
+                "errors": 0,
+                "status_codes": {},
+                "latencies": [],
+            }
+
+        # Create semaphore for concurrency control
+        semaphore = asyncio.Semaphore(self.run.concurrency)
+
+        # Execute requests with progress updates
+        tasks = []
+        async with httpx.AsyncClient(base_url=self.run.proxy_url) as client:
+            for i, req in enumerate(requests):
+                task = asyncio.create_task(
+                    self._execute_single_request(client, req, semaphore)
+                )
+                tasks.append(task)
+
+                # Progress update every 100 requests
+                if (i + 1) % 100 == 0:
+                    print(f"  Queued {i + 1}/{len(requests)} requests...")
+
+            # Wait for all requests to complete
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            # Count errors
+            error_count = sum(1 for r in results if isinstance(r, Exception))
+            if error_count > 0:
+                print(f"  ⚠️  {error_count} requests encountered exceptions")
+
+    async def _execute_single_request(
+        self,
+        client: httpx.AsyncClient,
+        request_data: dict[str, Any],
+        semaphore: asyncio.Semaphore,
+    ) -> None:
+        """Execute a single request.
+
+        Args:
+            client: httpx AsyncClient
+            request_data: Request data dict
+            semaphore: Semaphore for concurrency control
+        """
+        async with semaphore:
+            feature: Feature = request_data["feature"]
+            prompt_template: PromptTemplate = request_data["prompt_template"]
+            variables: dict = request_data["variables"]
+            error_type: str | None = request_data.get("error_type")
+
+            # Track this request
+            self.results[feature.tag]["requests"] += 1
+
+            try:
+                # Resolve template variables
+                resolved_prompt = resolve_template(prompt_template.content, variables)
+
+                # Build HTTP request based on provider and endpoint
+                http_request = await self._build_http_request(
+                    feature, resolved_prompt, error_type
+                )
+
+                # Execute request (streaming or standard)
+                start_time = time.time()
+                if http_request["body"].get("stream"):
+                    await self._send_streaming_request(client, http_request)
+                else:
+                    await self._send_standard_request(client, http_request)
+                latency = time.time() - start_time
+
+                # Record success
+                self.results[feature.tag]["success"] += 1
+                self.results[feature.tag]["latencies"].append(latency)
+                self.success_count += 1
+
+            except Exception as e:
+                # Record error
+                self.results[feature.tag]["errors"] += 1
+                self.error_count += 1
+                error_msg = f"{feature.tag}: {str(e)}"
+                if len(self.run.error_log) < 100:  # Limit error log size
+                    self.run.error_log.append(error_msg)
+
+    async def _build_http_request(
+        self, feature: Feature, prompt: str, error_type: str | None = None
+    ) -> dict[str, Any]:
+        """Build HTTP request dict for a feature.
+
+        Args:
+            feature: Feature model instance
+            prompt: Resolved prompt content
+            error_type: Optional error type to inject
+
+        Returns:
+            Request dict with 'url', 'headers', 'body'
+        """
+        # Resolve API keys from environment if needed
+        preto_key = resolve_env_var(self.persona.preto_api_key)
+        openai_key = resolve_env_var(self.persona.openai_api_key)
+        anthropic_key = resolve_env_var(self.persona.anthropic_api_key)
+
+        # Select random user ID and environment
+        user_id = select_random_user_id(self.persona.user_id_pool)
+        environment = select_random_environment(self.persona.environment_distribution)
+
+        # Build messages
+        messages = [{"role": "user", "content": prompt}]
+
+        # Apply error injection if specified
+        model = feature.model
+        if error_type == "invalid_model":
+            model = "gpt-5-turbo"  # Non-existent model
+
+        # Build request based on provider and endpoint
+        if feature.provider == "openai":
+            if feature.endpoint == "/chat/completions":
+                # Add system prompt if present
+                if feature.system_prompt:
+                    messages.insert(0, {"role": "system", "content": feature.system_prompt})
+
+                return build_openai_chat_request(
+                    feature_tag=feature.tag,
+                    model=model,
+                    messages=messages,
+                    preto_api_key=preto_key,
+                    openai_api_key=openai_key,
+                    user_id=user_id,
+                    environment=environment,
+                    streaming=feature.streaming,
+                    temperature=feature.temperature,
+                    max_tokens=feature.max_tokens,
+                )
+            elif feature.endpoint == "/embeddings":
+                return build_openai_embeddings_request(
+                    feature_tag=feature.tag,
+                    model=model,
+                    input_text=prompt,
+                    preto_api_key=preto_key,
+                    openai_api_key=openai_key,
+                    user_id=user_id,
+                    environment=environment,
+                )
+        elif feature.provider == "anthropic":
+            return build_anthropic_messages_request(
+                feature_tag=feature.tag,
+                model=model,
+                messages=messages,
+                system_prompt=feature.system_prompt,
+                preto_api_key=preto_key,
+                anthropic_api_key=anthropic_key,
+                user_id=user_id,
+                environment=environment,
+                streaming=feature.streaming,
+                temperature=feature.temperature,
+                max_tokens=feature.max_tokens,
+            )
+
+        raise ValueError(f"Unsupported provider/endpoint: {feature.provider}/{feature.endpoint}")
+
+    async def _send_standard_request(
+        self, client: httpx.AsyncClient, http_request: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Send a standard (non-streaming) HTTP request.
+
+        Args:
+            client: httpx AsyncClient
+            http_request: Request dict with 'url', 'headers', 'body'
+
+        Returns:
+            Response JSON
+
+        Raises:
+            httpx.HTTPError: On HTTP errors
+        """
+        response = await client.post(
+            http_request["url"],
+            headers=http_request["headers"],
+            json=http_request["body"],
+            timeout=120.0,  # 120s timeout for standard requests
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def _send_streaming_request(
+        self, client: httpx.AsyncClient, http_request: dict[str, Any]
+    ) -> None:
+        """Send a streaming HTTP request and consume the stream.
+
+        Args:
+            client: httpx AsyncClient
+            http_request: Request dict with 'url', 'headers', 'body'
+
+        Note:
+            We don't need to parse the SSE chunks - just consume them so
+            preto-proxy logs the request to ClickHouse.
+        """
+        async with client.stream(
+            "POST",
+            http_request["url"],
+            headers=http_request["headers"],
+            json=http_request["body"],
+            timeout=300.0,  # 300s timeout for streaming requests (GAP 4)
+        ) as response:
+            response.raise_for_status()
+
+            # Consume the stream
+            async for chunk in response.aiter_bytes():
+                # Just consume, no need to parse
+                pass
+
+    async def _save_results(self) -> None:
+        """Save results to SimulationRun model."""
+        print("\nSaving results...")
+
+        # Update run fields
+        self.run.successful_requests = self.success_count
+        self.run.failed_requests = self.error_count
+        self.run.feature_breakdown = self.results
+
+        # Save to database (use asyncio.to_thread for sync DB operations)
+        await asyncio.to_thread(
+            lambda: self.run.save(
+                update_fields=[
+                    "successful_requests",
+                    "failed_requests",
+                    "feature_breakdown",
+                    "error_log",
+                ]
+            )
+        )
+
+        print(f"Results saved to SimulationRun #{self.run.id}")
+
+
+async def run_simulation(run_id: int) -> None:
+    """Run a simulation by ID.
+
+    Args:
+        run_id: SimulationRun ID
+    """
+    # Load SimulationRun (sync DB operation)
+    run = await asyncio.to_thread(
+        lambda: SimulationRun.objects.select_related("persona").get(id=run_id)
+    )
+
+    # Create runner and execute
+    runner = SimulationRunner(run)
+    await runner.execute()
