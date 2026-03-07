@@ -113,7 +113,7 @@ class PersonaAdmin(ModelAdmin):
         (
             "Authentication (supports ${ENV_VAR} references)",
             {
-                "fields": ["preto_api_key", "openai_api_key", "anthropic_api_key"],
+                "fields": ["preto_api_key", "openai_api_key", "anthropic_api_key", "nvidia_api_key"],
             },
         ),
         (

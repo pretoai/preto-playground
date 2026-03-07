@@ -289,8 +289,8 @@ class Command(BaseCommand):
 
             dup_rate = self.extract_table_value(feat_section, "Duplicate Rate")
             if dup_rate and dup_rate != "0":
-                # Remove % symbol if present
-                feature_data["duplicate_rate"] = int(dup_rate.rstrip('%').strip())
+                # Remove % symbol and convert to 0.0-1.0 decimal (matches model field definition)
+                feature_data["duplicate_rate"] = int(dup_rate.rstrip('%').strip()) / 100.0
 
             # Anti-patterns JSON
             feature_data["anti_patterns"] = self.extract_json_field(feat_section, "Anti-Patterns", after="**Anti-Patterns:**")

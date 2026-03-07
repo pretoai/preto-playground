@@ -10,7 +10,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
-from simulations.models import SimulationRun
+from simulations.models import SimulationRun, SimulationRequestLog
 
 
 @admin.register(SimulationRun)
@@ -260,7 +260,7 @@ class SimulationRunAdmin(ModelAdmin):
 
         return super().change_view(request, object_id, form_url, extra_context)
 
-    # Bulk action to run multiple simulations
+    # Bulk actions
     actions = ['run_selected_simulations']
 
     @admin.action(description='Run selected simulations')
@@ -301,3 +301,52 @@ class SimulationRunAdmin(ModelAdmin):
             f"Refresh the page to see progress.",
             level=messages.SUCCESS
         )
+
+
+@admin.register(SimulationRequestLog)
+class SimulationRequestLogAdmin(ModelAdmin):
+    """Read-only admin for per-request debug logs."""
+
+    list_display = [
+        "id",
+        "run",
+        "feature_tag",
+        "provider",
+        "short_url",
+        "http_status",
+        "latency_ms",
+        "has_error",
+        "created_at",
+    ]
+    list_filter = ["run", "feature_tag", "provider", "http_status", "created_at"]
+    search_fields = ["feature_tag", "url", "error", "response_body"]
+    ordering = ["-created_at"]
+    list_per_page = 50
+
+    readonly_fields = [
+        "run", "feature_tag", "provider", "url",
+        "request_body", "http_status", "response_body",
+        "error", "latency_ms", "created_at",
+    ]
+
+    fieldsets = [
+        ("Request", {"fields": ["run", "feature_tag", "provider", "url", "request_body"]}),
+        ("Response", {"fields": ["http_status", "response_body", "error", "latency_ms"]}),
+        ("Timing", {"fields": ["created_at"]}),
+    ]
+
+    def short_url(self, obj):
+        return obj.url[-60:] if len(obj.url) > 60 else obj.url
+    short_url.short_description = "URL"
+
+    def has_error(self, obj):
+        if obj.error:
+            return format_html('<span style="color:#EF4444;">✗ {}</span>', obj.error[:60])
+        return format_html('<span style="color:#10B981;">✓</span>')
+    has_error.short_description = "Error"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

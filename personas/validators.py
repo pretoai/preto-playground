@@ -48,21 +48,21 @@ def validate_error_injection(value: dict[str, Any]) -> None:
     if not value:
         return
 
-    allowed_types = {"invalid_model", "rate_limit_429", "timeout"}
+    allowed_types = {"invalid_model", "rate_limit_429", "timeout", "server_error_500"}
     for error_type, config in value.items():
         if error_type not in allowed_types:
             raise ValidationError(
                 f"Unknown error type '{error_type}'. "
-                f"Allowed types: {', '.join(allowed_types)}"
+                f"Allowed types: {', '.join(sorted(allowed_types))}"
             )
         if not isinstance(config, dict):
             raise ValidationError(f"Config for '{error_type}' must be a dictionary")
-        if "rate" not in config:
-            raise ValidationError(f"Config for '{error_type}' must have a 'rate' field")
-        if not isinstance(config["rate"], (int, float)) or not 0 <= config["rate"] <= 1:
-            raise ValidationError(
-                f"Rate for '{error_type}' must be a number between 0 and 1, got {config['rate']}"
-            )
+        # 'rate' is optional — injector defaults to 0.0 if absent
+        if "rate" in config:
+            if not isinstance(config["rate"], (int, float)) or not 0 <= config["rate"] <= 1:
+                raise ValidationError(
+                    f"Rate for '{error_type}' must be a number between 0 and 1, got {config['rate']}"
+                )
 
 
 def validate_expected_recommendations(value: list[str]) -> None:
@@ -77,7 +77,20 @@ def validate_expected_recommendations(value: list[str]) -> None:
         "prompt_optimization",
         "rate_limit_waste",
     }
-    for rec_type in value:
+    for rec in value:
+        # Accept both plain strings and rich dicts with a 'type' key
+        if isinstance(rec, dict):
+            rec_type = rec.get("type")
+            if not rec_type:
+                raise ValidationError(
+                    f"Each recommendation dict must have a 'type' field, got: {rec}"
+                )
+        elif isinstance(rec, str):
+            rec_type = rec
+        else:
+            raise ValidationError(
+                f"Each recommendation must be a string or dict, got {type(rec).__name__}: {rec}"
+            )
         if rec_type not in allowed_types:
             raise ValidationError(
                 f"Unknown recommendation type '{rec_type}'. "

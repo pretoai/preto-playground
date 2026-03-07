@@ -35,7 +35,7 @@ from simulations.engine.request_builder import (
 )
 from simulations.engine.traffic_shaper import shape_traffic
 from simulations.engine.variable_resolver import resolve_env_var, resolve_template
-from simulations.models import SimulationRun
+from simulations.models import SimulationRun, SimulationRequestLog
 
 
 class SimulationRunner:
@@ -340,6 +340,8 @@ class SimulationRunner:
             # Track this request
             self.results[feature.tag]["requests"] += 1
 
+            http_request = None
+            start_time = time.time()
             try:
                 # Resolve template variables
                 resolved_prompt = resolve_template(prompt_template.content, variables)
@@ -352,26 +354,52 @@ class SimulationRunner:
                 # Execute request (streaming or standard)
                 start_time = time.time()
                 if http_request["body"].get("stream"):
-                    await self._send_streaming_request(client, http_request)
+                    status, response_body = await self._send_streaming_request(client, http_request)
                 else:
-                    await self._send_standard_request(client, http_request)
-                latency = time.time() - start_time
+                    status, response_body = await self._send_standard_request(client, http_request)
+                latency_ms = int((time.time() - start_time) * 1000)
+
+                # Log the request
+                await sync_to_async(SimulationRequestLog.objects.create)(
+                    run=self.run,
+                    feature_tag=feature.tag,
+                    provider=feature.provider,
+                    url=str(client.base_url) + http_request["url"],
+                    request_body=http_request["body"],
+                    http_status=status,
+                    response_body=response_body[:2000],  # cap at 2000 chars
+                    latency_ms=latency_ms,
+                )
 
                 # Record success
                 self.results[feature.tag]["success"] += 1
-                self.results[feature.tag]["latencies"].append(latency)
+                self.results[feature.tag]["latencies"].append(latency_ms / 1000)
                 self.success_count += 1
 
             except Exception as e:
                 # Record error
+                latency_ms = int((time.time() - start_time) * 1000)
                 self.results[feature.tag]["errors"] += 1
                 self.error_count += 1
-                # Get detailed error info
                 import traceback
                 error_detail = f"{type(e).__name__}: {str(e)}"
                 error_msg = f"{feature.tag}: {error_detail}"
-                if len(self.run.error_log) < 100:  # Limit error log size
+                if len(self.run.error_log) < 100:
                     self.run.error_log.append(error_msg)
+
+                # Log failed request
+                await sync_to_async(SimulationRequestLog.objects.create)(
+                    run=self.run,
+                    feature_tag=feature.tag,
+                    provider=feature.provider,
+                    url=(str(client.base_url) + http_request["url"]) if http_request else "",
+                    request_body=http_request["body"] if http_request else {},
+                    http_status=None,
+                    response_body="",
+                    error=error_detail[:500],
+                    latency_ms=latency_ms,
+                )
+
                 # Print first few errors for debugging
                 if self.error_count <= 5:
                     print(f"  ❌ Error in {feature.tag}: {error_detail}")
@@ -473,15 +501,11 @@ class SimulationRunner:
 
     async def _send_standard_request(
         self, client: httpx.AsyncClient, http_request: dict[str, Any]
-    ) -> dict[str, Any]:
+    ) -> tuple[int, str]:
         """Send a standard (non-streaming) HTTP request.
 
-        Args:
-            client: httpx AsyncClient
-            http_request: Request dict with 'url', 'headers', 'body'
-
         Returns:
-            Response JSON
+            (http_status, response_text)
 
         Raises:
             httpx.HTTPError: On HTTP errors
@@ -490,37 +514,33 @@ class SimulationRunner:
             http_request["url"],
             headers=http_request["headers"],
             json=http_request["body"],
-            timeout=120.0,  # 120s timeout for standard requests
+            timeout=120.0,
         )
+        body = response.text
         response.raise_for_status()
-        return response.json()
+        return response.status_code, body
 
     async def _send_streaming_request(
         self, client: httpx.AsyncClient, http_request: dict[str, Any]
-    ) -> None:
+    ) -> tuple[int, str]:
         """Send a streaming HTTP request and consume the stream.
 
-        Args:
-            client: httpx AsyncClient
-            http_request: Request dict with 'url', 'headers', 'body'
-
-        Note:
-            We don't need to parse the SSE chunks - just consume them so
-            preto-proxy logs the request to ClickHouse.
+        Returns:
+            (http_status, first_chunk_preview)
         """
+        chunks: list[bytes] = []
         async with client.stream(
             "POST",
             http_request["url"],
             headers=http_request["headers"],
             json=http_request["body"],
-            timeout=300.0,  # 300s timeout for streaming requests (GAP 4)
+            timeout=300.0,
         ) as response:
             response.raise_for_status()
-
-            # Consume the stream
             async for chunk in response.aiter_bytes():
-                # Just consume, no need to parse
-                pass
+                if sum(len(c) for c in chunks) < 500:
+                    chunks.append(chunk)
+        return response.status_code, b"".join(chunks).decode("utf-8", errors="replace")
 
     async def _save_results(self) -> None:
         """Save results to SimulationRun model."""

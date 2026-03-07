@@ -1,4 +1,4 @@
-"""Models for simulations app - SimulationRun."""
+"""Models for simulations app - SimulationRun and SimulationRequestLog."""
 
 from django.db import models
 from django.utils import timezone
@@ -130,3 +130,38 @@ class SimulationRun(models.Model):
             }
         )
         self.save(update_fields=["status", "completed_at", "error_log"])
+
+
+class SimulationRequestLog(models.Model):
+    """Logs each individual HTTP request made during a simulation run."""
+
+    run = models.ForeignKey(
+        SimulationRun,
+        on_delete=models.CASCADE,
+        related_name="request_logs",
+        db_index=True,
+    )
+    feature_tag = models.CharField(max_length=100, db_index=True)
+    provider = models.CharField(max_length=50, blank=True)
+
+    # Request
+    url = models.TextField()
+    request_body = models.JSONField(default=dict, blank=True)
+
+    # Response
+    http_status = models.IntegerField(null=True, blank=True)
+    response_body = models.TextField(blank=True, default="")
+    error = models.TextField(blank=True, default="")
+
+    # Timing
+    latency_ms = models.IntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        verbose_name = "Request Log"
+        verbose_name_plural = "Request Logs"
+
+    def __str__(self) -> str:
+        status = self.http_status or "ERR"
+        return f"Run#{self.run_id} [{self.feature_tag}] {status} — {self.url}"
