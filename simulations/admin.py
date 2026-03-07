@@ -1,6 +1,12 @@
 """Django Admin configuration for simulations app."""
 
-from django.contrib import admin
+import subprocess
+import sys
+import threading
+
+from django.contrib import admin, messages
+from django.http import HttpResponseRedirect
+from django.urls import path, reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
@@ -10,6 +16,8 @@ from simulations.models import SimulationRun
 @admin.register(SimulationRun)
 class SimulationRunAdmin(ModelAdmin):
     """Admin interface for SimulationRun model."""
+
+    change_form_template = "admin/simulations/simulationrun/change_form.html"
 
     list_display = [
         "id",
@@ -162,3 +170,134 @@ class SimulationRunAdmin(ModelAdmin):
         if obj and obj.status in ["running", "completed", "failed"]:
             readonly.append("status")
         return readonly
+
+    def get_urls(self):
+        """Add custom URL for running simulation."""
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                '<int:simulation_id>/run/',
+                self.admin_site.admin_view(self.run_simulation_view),
+                name='simulations_simulationrun_run',
+            ),
+        ]
+        return custom_urls + urls
+
+    def run_simulation_view(self, request, simulation_id):
+        """Handle the run simulation action."""
+        simulation = self.get_object(request, simulation_id)
+
+        if simulation is None:
+            self.message_user(
+                request,
+                f"Simulation with ID {simulation_id} not found.",
+                level=messages.ERROR
+            )
+            return HttpResponseRedirect(reverse('admin:simulations_simulationrun_changelist'))
+
+        # Check if simulation is already running or completed
+        if simulation.status == "running":
+            self.message_user(
+                request,
+                f"Simulation #{simulation.id} is already running.",
+                level=messages.WARNING
+            )
+        elif simulation.status == "completed":
+            self.message_user(
+                request,
+                f"Simulation #{simulation.id} has already been completed. Create a new simulation to run again.",
+                level=messages.WARNING
+            )
+        else:
+            # Run simulation in background subprocess
+            def run_in_background():
+                try:
+                    process = subprocess.Popen(
+                        [sys.executable, 'manage.py', 'run_simulation', str(simulation.id)],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    # Auto-answer "y" to the confirmation prompt
+                    process.stdin.write(b'y\n')
+                    process.stdin.flush()
+                except Exception as e:
+                    print(f"Error starting simulation {simulation.id}: {e}")
+
+            thread = threading.Thread(target=run_in_background, daemon=True)
+            thread.start()
+
+            self.message_user(
+                request,
+                f"Simulation #{simulation.id} ({simulation.persona.name}) started in background. "
+                f"Refresh this page to see progress.",
+                level=messages.SUCCESS
+            )
+
+        # Redirect back to the change page
+        return HttpResponseRedirect(
+            reverse('admin:simulations_simulationrun_change', args=[simulation.id])
+        )
+
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        """Add custom context for run button."""
+        extra_context = extra_context or {}
+
+        # Get the simulation object
+        obj = self.get_object(request, object_id)
+
+        if obj:
+            # Add run button URL
+            extra_context['run_url'] = reverse(
+                'admin:simulations_simulationrun_run',
+                args=[object_id]
+            )
+
+            # Determine button state
+            extra_context['can_run'] = obj.status in ["pending", "failed", "cancelled"]
+            extra_context['is_running'] = obj.status == "running"
+            extra_context['is_completed'] = obj.status == "completed"
+
+        return super().change_view(request, object_id, form_url, extra_context)
+
+    # Bulk action to run multiple simulations
+    actions = ['run_selected_simulations']
+
+    @admin.action(description='Run selected simulations')
+    def run_selected_simulations(self, request, queryset):
+        """Run multiple simulations at once."""
+        pending_runs = queryset.filter(status__in=["pending", "failed", "cancelled"])
+
+        if pending_runs.count() == 0:
+            self.message_user(
+                request,
+                "No pending simulations selected. Only pending, failed, or cancelled simulations can be run.",
+                level=messages.WARNING
+            )
+            return
+
+        # Start each simulation in background subprocess
+        for simulation in pending_runs:
+            def run_in_background(sim_id):
+                try:
+                    process = subprocess.Popen(
+                        [sys.executable, 'manage.py', 'run_simulation', str(sim_id)],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                    )
+                    # Auto-answer "y" to the confirmation prompt
+                    process.stdin.write(b'y\n')
+                    process.stdin.flush()
+                except Exception as e:
+                    print(f"Error starting simulation {sim_id}: {e}")
+
+            thread = threading.Thread(target=run_in_background, args=(simulation.id,), daemon=True)
+            thread.start()
+
+        self.message_user(
+            request,
+            f"Started {pending_runs.count()} simulation(s) in background. "
+            f"Refresh the page to see progress.",
+            level=messages.SUCCESS
+        )

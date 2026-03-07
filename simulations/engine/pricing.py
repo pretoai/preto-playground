@@ -16,30 +16,37 @@ class ModelPricing(TypedDict):
     output_per_1k: float  # USD per 1K output tokens
 
 
-# Model pricing table (as of 2024-2025)
+# Model pricing table (as of 2025-2026)
+# Keys are model name prefixes — get_model_pricing() uses longest-prefix matching,
+# so versioned IDs like 'claude-sonnet-4-5-20250929' or 'llama-3.1-70b-instruct'
+# resolve automatically without needing an exact entry here.
 MODEL_PRICING: dict[str, ModelPricing] = {
+    # -------------------------------------------------------------------------
     # OpenAI Chat Models
-    "gpt-4": {
-        "input_per_1k": 0.03,
-        "output_per_1k": 0.06,
-    },
-    "gpt-4-turbo": {
-        "input_per_1k": 0.01,
-        "output_per_1k": 0.03,
+    # -------------------------------------------------------------------------
+    "gpt-4o-mini": {
+        "input_per_1k": 0.00015,
+        "output_per_1k": 0.0006,
     },
     "gpt-4o": {
         "input_per_1k": 0.0025,
         "output_per_1k": 0.01,
     },
-    "gpt-4o-mini": {
-        "input_per_1k": 0.00015,
-        "output_per_1k": 0.0006,
+    "gpt-4-turbo": {
+        "input_per_1k": 0.01,
+        "output_per_1k": 0.03,
+    },
+    "gpt-4": {
+        "input_per_1k": 0.03,
+        "output_per_1k": 0.06,
     },
     "gpt-3.5-turbo": {
         "input_per_1k": 0.0005,
         "output_per_1k": 0.0015,
     },
+    # -------------------------------------------------------------------------
     # OpenAI Embeddings Models
+    # -------------------------------------------------------------------------
     "text-embedding-3-small": {
         "input_per_1k": 0.00002,
         "output_per_1k": 0.0,  # Embeddings have no output cost
@@ -52,7 +59,13 @@ MODEL_PRICING: dict[str, ModelPricing] = {
         "input_per_1k": 0.0001,
         "output_per_1k": 0.0,
     },
-    # Anthropic Models
+    # -------------------------------------------------------------------------
+    # Anthropic — Claude 4.x (current)
+    # -------------------------------------------------------------------------
+    "claude-opus-4": {
+        "input_per_1k": 0.015,
+        "output_per_1k": 0.075,
+    },
     "claude-sonnet-4-5": {
         "input_per_1k": 0.003,
         "output_per_1k": 0.015,
@@ -61,9 +74,131 @@ MODEL_PRICING: dict[str, ModelPricing] = {
         "input_per_1k": 0.0008,
         "output_per_1k": 0.004,
     },
-    "claude-opus-4": {
+    # -------------------------------------------------------------------------
+    # Anthropic — Claude 3.x (legacy)
+    # -------------------------------------------------------------------------
+    "claude-3-opus": {
         "input_per_1k": 0.015,
         "output_per_1k": 0.075,
+    },
+    "claude-3-sonnet": {
+        "input_per_1k": 0.003,
+        "output_per_1k": 0.015,
+    },
+    "claude-3-haiku": {
+        "input_per_1k": 0.00025,
+        "output_per_1k": 0.00125,
+    },
+    # -------------------------------------------------------------------------
+    # Meta LLaMA 3.x — pricing via Together AI / NVIDIA NIM (per 1K tokens)
+    # Both bare ('llama-3.1-70b') and NVIDIA-prefixed ('meta-llama-3.1-70b')
+    # variants are listed so prefix matching works for either naming convention.
+    # -------------------------------------------------------------------------
+    # LLaMA 3.1
+    "llama-3.1-405b": {
+        "input_per_1k": 0.0035,
+        "output_per_1k": 0.0035,
+    },
+    "meta-llama-3.1-405b": {
+        "input_per_1k": 0.0035,
+        "output_per_1k": 0.0035,
+    },
+    "llama-3.1-70b": {
+        "input_per_1k": 0.00088,
+        "output_per_1k": 0.00088,
+    },
+    "meta-llama-3.1-70b": {
+        "input_per_1k": 0.00088,
+        "output_per_1k": 0.00088,
+    },
+    "llama-3.1-8b": {
+        "input_per_1k": 0.00018,
+        "output_per_1k": 0.00018,
+    },
+    "meta-llama-3.1-8b": {
+        "input_per_1k": 0.00018,
+        "output_per_1k": 0.00018,
+    },
+    # LLaMA 3.2
+    "llama-3.2-90b": {
+        "input_per_1k": 0.0012,
+        "output_per_1k": 0.0012,
+    },
+    "meta-llama-3.2-90b": {
+        "input_per_1k": 0.0012,
+        "output_per_1k": 0.0012,
+    },
+    "llama-3.2-11b": {
+        "input_per_1k": 0.00018,
+        "output_per_1k": 0.00018,
+    },
+    "meta-llama-3.2-11b": {
+        "input_per_1k": 0.00018,
+        "output_per_1k": 0.00018,
+    },
+    "llama-3.2-3b": {
+        "input_per_1k": 0.00006,
+        "output_per_1k": 0.00006,
+    },
+    "meta-llama-3.2-3b": {
+        "input_per_1k": 0.00006,
+        "output_per_1k": 0.00006,
+    },
+    "llama-3.2-1b": {
+        "input_per_1k": 0.00004,
+        "output_per_1k": 0.00004,
+    },
+    "meta-llama-3.2-1b": {
+        "input_per_1k": 0.00004,
+        "output_per_1k": 0.00004,
+    },
+    # LLaMA 3.3
+    "llama-3.3-70b": {
+        "input_per_1k": 0.00088,
+        "output_per_1k": 0.00088,
+    },
+    "meta-llama-3.3-70b": {
+        "input_per_1k": 0.00088,
+        "output_per_1k": 0.00088,
+    },
+    # -------------------------------------------------------------------------
+    # Mistral — pricing via Mistral AI API
+    # -------------------------------------------------------------------------
+    "mistral-large": {
+        "input_per_1k": 0.002,
+        "output_per_1k": 0.006,
+    },
+    "mistral-medium": {
+        "input_per_1k": 0.00027,
+        "output_per_1k": 0.00081,
+    },
+    "mistral-small": {
+        "input_per_1k": 0.0002,
+        "output_per_1k": 0.0006,
+    },
+    "mistral-7b": {
+        "input_per_1k": 0.00025,
+        "output_per_1k": 0.00025,
+    },
+    "open-mistral-7b": {
+        "input_per_1k": 0.00025,
+        "output_per_1k": 0.00025,
+    },
+    "mixtral-8x22b": {
+        "input_per_1k": 0.002,
+        "output_per_1k": 0.006,
+    },
+    "open-mixtral-8x22b": {
+        "input_per_1k": 0.002,
+        "output_per_1k": 0.006,
+    },
+    "mixtral-8x7b": {
+        "input_per_1k": 0.0007,
+        "output_per_1k": 0.0007,
+    },
+    "open-mixtral-8x7b": {
+        "input_per_1k": 0.0007,
+        "output_per_1k": 0.0007,
     },
 }
 
@@ -71,18 +206,20 @@ MODEL_PRICING: dict[str, ModelPricing] = {
 def get_model_pricing(provider: str, model: str) -> ModelPricing | None:
     """Get pricing for a model.
 
-    Uses prefix matching to handle versioned models (e.g., 'gpt-4-0613' → 'gpt-4').
+    Uses longest-prefix matching to handle versioned/suffixed model IDs.
 
     Args:
-        provider: Provider name ('openai' or 'anthropic')
-        model: Model name (e.g., 'gpt-4', 'gpt-4-0613', 'claude-sonnet-4-5-20250929')
+        provider: Provider name ('openai', 'anthropic', 'meta', 'mistral', etc.)
+        model: Model name — exact or versioned (e.g., 'claude-sonnet-4-5-20250929',
+               'llama-3.1-70b-instruct', 'gpt-4o-mini-2024-07-18')
 
     Returns:
         ModelPricing dict or None if not found
 
     Example:
-        get_model_pricing("openai", "gpt-4-0613") -> {"input_per_1k": 0.03, "output_per_1k": 0.06}
-        get_model_pricing("openai", "gpt-4o-mini-2024-07-18") -> {"input_per_1k": 0.00015, ...}
+        get_model_pricing("openai", "gpt-4-0613")              -> gpt-4 pricing
+        get_model_pricing("anthropic", "claude-sonnet-4-5-20250929") -> claude-sonnet-4-5 pricing
+        get_model_pricing("meta", "meta-llama-3.1-70b-instruct")     -> meta-llama-3.1-70b pricing
     """
     # Try exact match first
     if model in MODEL_PRICING:

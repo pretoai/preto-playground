@@ -1,0 +1,41 @@
+{% extends "admin/change_form.html" %}
+{% load i18n %}
+
+{% block submit_buttons_bottom %}
+    {{ block.super }}
+
+    {% if run_url and original %}
+        <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #e5e7eb;">
+            {% if can_run %}
+                <a href="{{ run_url }}"
+                   class="button"
+                   style="background: #10B981; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none; display: inline-block; font-weight: 600; margin-right: 10px; border: none; cursor: pointer;"
+                   onclick="return confirm('Start simulation for {{ original.persona.name }}?\n\nThis will send {{ original.total_expected_requests }} requests through preto-proxy.\n\nEstimated time: Several minutes to hours depending on request volume.');">
+                    ▶️ Run Simulation
+                </a>
+                <span style="color: #6B7280; font-size: 13px;">
+                    Status: <strong style="color: #F59E0B;">{{ original.status|upper }}</strong> •
+                    Ready to run
+                </span>
+            {% elif is_running %}
+                <button disabled
+                        class="button"
+                        style="background: #9CA3AF; color: white; padding: 10px 20px; border-radius: 6px; cursor: not-allowed; font-weight: 600; border: none;">
+                    🔄 Running...
+                </button>
+                <span style="color: #6B7280; font-size: 13px;">
+                    Simulation is currently executing. Refresh this page to see progress.
+                </span>
+            {% elif is_completed %}
+                <button disabled
+                        class="button"
+                        style="background: #10B981; color: white; padding: 10px 20px; border-radius: 6px; cursor: not-allowed; font-weight: 600; border: none;">
+                    ✓ Completed
+                </button>
+                <span style="color: #6B7280; font-size: 13px;">
+                    Simulation completed. Create a new simulation to run again.
+                </span>
+            {% endif %}
+        </div>
+    {% endif %}
+{% endblock %}

@@ -20,12 +20,14 @@ import time
 from typing import Any
 
 import httpx
+from asgiref.sync import sync_to_async
 
 from personas.models import Feature, Persona, PromptTemplate, Variable
 from simulations.engine.duplicate_injector import inject_duplicates
 from simulations.engine.error_injector import inject_errors
 from simulations.engine.request_builder import (
     build_anthropic_messages_request,
+    build_nvidia_request,
     build_openai_chat_request,
     build_openai_embeddings_request,
     select_random_environment,
@@ -61,7 +63,7 @@ class SimulationRunner:
         print(f"Proxy: {self.run.proxy_url}\n")
 
         # Mark run as running
-        self.run.mark_running()
+        await sync_to_async(self.run.mark_running)()
 
         try:
             # 1. Load persona data
@@ -71,7 +73,9 @@ class SimulationRunner:
             requests = await self._build_request_list()
             print(f"Total requests to send: {len(requests)}\n")
             self.run.total_requests = len(requests)
-            self.run.save(update_fields=["total_requests"])
+            await sync_to_async(
+                lambda: self.run.save(update_fields=["total_requests"])
+            )()
 
             # 3. Execute requests with concurrency control
             await self._execute_requests(requests)
@@ -80,7 +84,7 @@ class SimulationRunner:
             await self._save_results()
 
             # 5. Mark run as completed
-            self.run.mark_completed()
+            await sync_to_async(self.run.mark_completed)()
 
             print(f"\n=== Simulation Run #{self.run.id} Completed ===")
             print(f"Total requests: {self.run.total_requests}")
@@ -91,26 +95,26 @@ class SimulationRunner:
         except Exception as e:
             error_msg = f"Simulation failed: {str(e)}"
             print(f"\n❌ {error_msg}")
-            self.run.mark_failed(error_msg)
+            await sync_to_async(self.run.mark_failed)(error_msg)
             raise
 
     async def _load_persona_data(self) -> None:
         """Load persona, features, prompts, and variables from database."""
         print("Loading persona data...")
-        self.persona = await asyncio.to_thread(
+        self.persona = await sync_to_async(
             lambda: Persona.objects.prefetch_related(
                 "features__prompts", "features__variables"
             ).get(id=self.run.persona_id)
-        )
+        )()
 
         # Load active features (apply feature_filter if set)
-        features = await asyncio.to_thread(
+        features = await sync_to_async(
             lambda: list(
                 Feature.objects.filter(persona=self.persona, is_active=True).prefetch_related(
                     "prompts", "variables"
                 )
             )
-        )
+        )()
 
         # Apply feature filter if specified
         if self.run.feature_filter:
@@ -131,10 +135,11 @@ class SimulationRunner:
 
         print(f"Loaded {len(features)} active features")
         for f in features:
-            prompts_count = await asyncio.to_thread(
-                lambda: f.prompts.filter(is_active=True).count()
-            )
-            variables_count = await asyncio.to_thread(lambda: f.variables.count())
+            feat = f  # Capture in local var to avoid closure issues
+            prompts_count = await sync_to_async(
+                lambda: feat.prompts.filter(is_active=True).count()
+            )()
+            variables_count = await sync_to_async(lambda: feat.variables.count())()
             print(
                 f"  - {f.tag}: {f.weight}% weight, {prompts_count} prompts, "
                 f"{variables_count} variables"
@@ -172,11 +177,12 @@ class SimulationRunner:
             feature = next(f for f in self.features if f.tag == sched_req.feature_tag)
 
             # Select random prompt template (exclude duplicate pool for now)
-            prompts = await asyncio.to_thread(
+            feat = feature  # Capture in local var
+            prompts = await sync_to_async(
                 lambda: list(
-                    feature.prompts.filter(is_active=True, is_duplicate_pool=False)
+                    feat.prompts.filter(is_active=True, is_duplicate_pool=False)
                 )
-            )
+            )()
             if not prompts:
                 print(f"⚠️  Warning: No prompts found for feature {feature.tag}, skipping")
                 continue
@@ -184,7 +190,7 @@ class SimulationRunner:
             prompt_template = random.choice(prompts)
 
             # Load variables for this feature
-            variables = await asyncio.to_thread(lambda: list(feature.variables.all()))
+            variables = await sync_to_async(lambda: list(feat.variables.all()))()
             variable_map = {
                 v.name: (v.variable_type, v.config) for v in variables
             }
@@ -227,14 +233,15 @@ class SimulationRunner:
 
             if feature.duplicate_enabled and feature.duplicate_rate > 0:
                 # Get duplicate pool prompts
-                duplicate_pool = await asyncio.to_thread(
+                feat = feature  # Capture in local var
+                duplicate_pool = await sync_to_async(
                     lambda: list(
-                        feature.prompts.filter(is_active=True, is_duplicate_pool=True)
+                        feat.prompts.filter(is_active=True, is_duplicate_pool=True)
                     )
-                )
+                )()
 
                 if duplicate_pool:
-                    # Inject duplicates using the duplicate_injector
+                    # duplicate_rate is already stored as 0.0-1.0 (e.g. 0.3 = 30%)
                     modified = inject_duplicates(
                         feature_reqs,
                         feature.duplicate_rate,
@@ -289,7 +296,8 @@ class SimulationRunner:
         # Create semaphore for concurrency control
         semaphore = asyncio.Semaphore(self.run.concurrency)
 
-        # Execute requests with progress updates
+        # All providers (openai, anthropic, nvidia) route through the proxy.
+        # The proxy resolves the target from the path prefix: /v1/{provider}/...
         tasks = []
         async with httpx.AsyncClient(base_url=self.run.proxy_url) as client:
             for i, req in enumerate(requests):
@@ -358,9 +366,16 @@ class SimulationRunner:
                 # Record error
                 self.results[feature.tag]["errors"] += 1
                 self.error_count += 1
-                error_msg = f"{feature.tag}: {str(e)}"
+                # Get detailed error info
+                import traceback
+                error_detail = f"{type(e).__name__}: {str(e)}"
+                error_msg = f"{feature.tag}: {error_detail}"
                 if len(self.run.error_log) < 100:  # Limit error log size
                     self.run.error_log.append(error_msg)
+                # Print first few errors for debugging
+                if self.error_count <= 5:
+                    print(f"  ❌ Error in {feature.tag}: {error_detail}")
+                    print(f"     {traceback.format_exc()[:500]}")
 
     async def _build_http_request(
         self, feature: Feature, prompt: str, error_type: str | None = None
@@ -436,6 +451,24 @@ class SimulationRunner:
                 max_tokens=feature.max_tokens,
             )
 
+        elif feature.provider == "nvidia":
+            nvidia_key = resolve_env_var(self.persona.nvidia_api_key)
+            # Add system prompt as first message if present (OpenAI-compatible format)
+            if feature.system_prompt:
+                messages.insert(0, {"role": "system", "content": feature.system_prompt})
+            return build_nvidia_request(
+                feature_tag=feature.tag,
+                model=model,
+                messages=messages,
+                preto_api_key=preto_key,
+                nvidia_api_key=nvidia_key,
+                user_id=user_id,
+                environment=environment,
+                streaming=feature.streaming,
+                temperature=feature.temperature,
+                max_tokens=feature.max_tokens,
+            )
+
         raise ValueError(f"Unsupported provider/endpoint: {feature.provider}/{feature.endpoint}")
 
     async def _send_standard_request(
@@ -498,8 +531,8 @@ class SimulationRunner:
         self.run.failed_requests = self.error_count
         self.run.feature_breakdown = self.results
 
-        # Save to database (use asyncio.to_thread for sync DB operations)
-        await asyncio.to_thread(
+        # Save to database (use sync_to_async for sync DB operations)
+        await sync_to_async(
             lambda: self.run.save(
                 update_fields=[
                     "successful_requests",
@@ -508,22 +541,36 @@ class SimulationRunner:
                     "error_log",
                 ]
             )
-        )
+        )()
 
         print(f"Results saved to SimulationRun #{self.run.id}")
 
 
 async def run_simulation(run_id: int) -> None:
-    """Run a simulation by ID.
+    """Run a simulation by ID (async version).
 
     Args:
         run_id: SimulationRun ID
     """
     # Load SimulationRun (sync DB operation)
-    run = await asyncio.to_thread(
+    run = await sync_to_async(
         lambda: SimulationRun.objects.select_related("persona").get(id=run_id)
-    )
+    )()
 
     # Create runner and execute
     runner = SimulationRunner(run)
     await runner.execute()
+
+
+def run_simulation_sync(run_id: int) -> None:
+    """Synchronous wrapper for run_simulation.
+
+    This is the entry point from Django management commands.
+
+    Args:
+        run_id: SimulationRun ID
+    """
+    import asyncio
+
+    # Run in a new event loop
+    asyncio.run(run_simulation(run_id))

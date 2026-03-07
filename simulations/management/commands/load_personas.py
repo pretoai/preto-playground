@@ -177,20 +177,51 @@ class Command(BaseCommand):
         return ""
 
     def extract_json_field(self, text, field_name, after=None):
-        """Extract JSON from code block after a specific header."""
-        if after:
-            # Find the section after the header
-            section_match = re.search(rf'{re.escape(after)}.*?```json\s*(\{{.*?\}})\s*```', text, re.DOTALL)
-        else:
-            # Find JSON block associated with field name
-            section_match = re.search(rf'{re.escape(field_name)}.*?```json\s*(\{{.*?\}})\s*```', text, re.DOTALL)
+        """Extract JSON from code block or inline code after a specific header."""
+        # Initialize section_match
+        section_match = None
+
+        # Build search pattern - field_name might be with or without ### prefix
+        search_name = after if after else field_name
+        # Also try with ### prefix for headers
+        header_search_name = f"### {search_name}" if not search_name.startswith("###") else search_name
+
+
+        # Try inline code patterns FIRST (higher priority for simple fields)
+        if not after:
+            # Try inline code with single backticks - array format (use \s+ to match multiple newlines)
+            section_match = re.search(rf'{re.escape(header_search_name)}\s+`(\[[^`]+\])`', text)
+            if not section_match:
+                section_match = re.search(rf'{re.escape(field_name)}\s+`(\[[^`]+\])`', text)
 
         if not section_match:
-            # Try array format
+            # Try inline code with single backticks - object format (use \s+ to match multiple newlines)
+            if after:
+                section_match = re.search(rf'{re.escape(after)}\s+`(\{{[^`]+\}})`', text)
+            else:
+                section_match = re.search(rf'{re.escape(header_search_name)}\s+`(\{{[^`]+\}})`', text)
+                if not section_match:
+                    section_match = re.search(rf'{re.escape(field_name)}\s+`(\{{[^`]+\}})`', text)
+
+        # Try code block patterns SECOND (for fields like Error Injection, Expected Recommendations)
+        if not section_match:
+            if after:
+                # Find the section after the header - try code block
+                section_match = re.search(rf'{re.escape(after)}.*?```json\s*(\{{.*?\}})\s*```', text, re.DOTALL)
+            else:
+                # Try with ### header first, then without
+                section_match = re.search(rf'{re.escape(header_search_name)}.*?```json\s*(\{{.*?\}})\s*```', text, re.DOTALL)
+                if not section_match:
+                    section_match = re.search(rf'{re.escape(field_name)}.*?```json\s*(\{{.*?\}})\s*```', text, re.DOTALL)
+
+        if not section_match:
+            # Try array format in code block
             if after:
                 section_match = re.search(rf'{re.escape(after)}.*?```json\s*(\[.*?\])\s*```', text, re.DOTALL)
             else:
-                section_match = re.search(rf'{re.escape(field_name)}.*?```json\s*(\[.*?\])\s*```', text, re.DOTALL)
+                section_match = re.search(rf'{re.escape(header_search_name)}.*?```json\s*(\[.*?\])\s*```', text, re.DOTALL)
+                if not section_match:
+                    section_match = re.search(rf'{re.escape(field_name)}.*?```json\s*(\[.*?\])\s*```', text, re.DOTALL)
 
         if section_match:
             json_str = section_match.group(1).strip()

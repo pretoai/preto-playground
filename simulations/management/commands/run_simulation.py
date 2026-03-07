@@ -4,12 +4,10 @@ Usage:
     python manage.py run_simulation <run_id>
 """
 
-import asyncio
-
 from django.core.management.base import BaseCommand, CommandError
 
 from simulations.engine.reporter import estimate_cost_for_run, generate_summary
-from simulations.engine.runner import run_simulation
+from simulations.engine.runner import run_simulation_sync
 from simulations.models import SimulationRun
 
 
@@ -59,9 +57,9 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.ERROR("Simulation cancelled"))
                 return
 
-        # Run simulation using asyncio
+        # Run simulation
         try:
-            asyncio.run(run_simulation(run_id))
+            run_simulation_sync(run_id)
 
             # Update estimated cost
             run.refresh_from_db()

@@ -102,6 +102,11 @@ class SimulationRun(models.Model):
             return int(delta.total_seconds())
         return None
 
+    @property
+    def total_expected_requests(self) -> int:
+        """Calculate expected total requests based on persona's daily_requests and days."""
+        return self.persona.daily_requests * self.days
+
     def mark_running(self) -> None:
         """Mark the run as running and set started_at."""
         self.status = "running"

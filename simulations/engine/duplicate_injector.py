@@ -40,6 +40,12 @@ def inject_duplicates(
     # Calculate how many requests to modify
     num_to_modify = int(len(requests) * duplicate_rate)
 
+    # Safety check: can't modify more requests than we have
+    num_to_modify = min(num_to_modify, len(requests))
+
+    if num_to_modify == 0:
+        return requests  # No requests to modify
+
     # Randomly select requests to modify
     indices_to_modify = random.sample(range(len(requests)), num_to_modify)
 

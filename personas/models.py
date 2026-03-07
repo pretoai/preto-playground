@@ -74,6 +74,12 @@ class Persona(models.Model):
         validators=[validate_env_var_reference],
         help_text="Anthropic API key (e.g., 'sk-ant-...' or '${ANTHROPIC_API_KEY}')",
     )
+    nvidia_api_key = models.CharField(
+        max_length=200,
+        blank=True,
+        validators=[validate_env_var_reference],
+        help_text="NVIDIA NIM API key (e.g., 'nvapi-...' or '${NVIDIA_API_KEY}')",
+    )
 
     # User simulation
     user_id_pool = models.JSONField(
@@ -141,6 +147,7 @@ class Feature(models.Model):
     PROVIDER_CHOICES = [
         ("openai", "OpenAI"),
         ("anthropic", "Anthropic"),
+        ("nvidia", "NVIDIA NIM"),
     ]
     provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES, default="openai")
 

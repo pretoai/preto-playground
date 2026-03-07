@@ -61,7 +61,7 @@ def build_openai_chat_request(
     }
 
     return {
-        "url": "/chat/completions",
+        "url": "/v1/openai/chat/completions",
         "headers": headers,
         "body": body,
     }
@@ -105,7 +105,7 @@ def build_openai_embeddings_request(
     }
 
     return {
-        "url": "/embeddings",
+        "url": "/v1/openai/embeddings",
         "headers": headers,
         "body": body,
     }
@@ -171,7 +171,70 @@ def build_anthropic_messages_request(
     }
 
     return {
-        "url": "/messages",
+        "url": "/v1/anthropic/messages",
+        "headers": headers,
+        "body": body,
+    }
+
+
+def build_nvidia_request(
+    feature_tag: str,
+    model: str,
+    messages: list[dict[str, str]],
+    preto_api_key: str,
+    nvidia_api_key: str,
+    user_id: str,
+    environment: str,
+    streaming: bool = False,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Build an NVIDIA NIM /chat/completions request.
+
+    Routes through the preto-proxy at /v1/nvidia/chat/completions, which
+    forwards to https://integrate.api.nvidia.com/v1.  The body schema is
+    OpenAI-compatible.  Auth uses 'Authorization: Bearer nvapi-...' which
+    the proxy strips before forwarding (same mechanism as OpenAI).
+
+    Args:
+        feature_tag: Feature tag for X-Preto-Feature header
+        model: NVIDIA model name (e.g., 'nvidia/llama-3.1-nemotron-ultra-253b-v1',
+               'meta/llama-3.1-405b-instruct')
+        messages: List of message dicts with 'role' and 'content'
+        preto_api_key: Preto API key for X-Preto-Key header
+        nvidia_api_key: NVIDIA NIM API key ('nvapi-...')
+        user_id: User ID for X-Preto-User-Id header
+        environment: Environment for X-Preto-Environment header
+        streaming: Whether to enable streaming
+        temperature: Optional temperature (0.0-1.0)
+        max_tokens: Optional max output tokens
+
+    Returns:
+        Request dictionary with 'url', 'headers', 'body'
+    """
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+    }
+
+    if streaming:
+        body["stream"] = True
+    if temperature is not None:
+        body["temperature"] = temperature
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {nvidia_api_key}",
+        "X-Preto-Key": preto_api_key,
+        "X-Preto-Feature": feature_tag,
+        "X-Preto-User-Id": user_id,
+        "X-Preto-Environment": environment,
+    }
+
+    return {
+        "url": "/v1/nvidia/chat/completions",
         "headers": headers,
         "body": body,
     }
