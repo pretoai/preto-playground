@@ -37,3 +37,29 @@ class PretoRecommendation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.type} (${self.monthly_savings}/mo) - {self.status}"
+
+
+class PretoForecast(models.Model):
+    """Read-only model mapping to preto-api's cost_forecasts table.
+
+    Used by verify_forecasts command to check cost projections without HTTP calls.
+    """
+
+    workspace_id = models.UUIDField()
+    forecast_date = models.DateField()
+    projected_cost = models.FloatField()
+    confidence_lower = models.FloatField()
+    confidence_upper = models.FloatField()
+    trend_pct = models.FloatField()
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "cost_forecasts"
+        app_label = "simulations"
+        ordering = ["-forecast_date"]
+        verbose_name = "Preto Forecast"
+        verbose_name_plural = "Preto Forecasts"
+
+    def __str__(self) -> str:
+        return f"Forecast {self.forecast_date}: ${self.projected_cost:.2f} (workspace {self.workspace_id})"

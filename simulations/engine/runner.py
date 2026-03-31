@@ -61,7 +61,9 @@ class SimulationRunner:
         self.results: dict[str, dict[str, Any]] = {}
         self.error_count = 0
         self.success_count = 0
+        self.blocked_count = 0
         self._feature_request_counts: dict[str, int] = {}
+        self.scale_factor: float = 1.0  # Overridable for forecast seeding
 
     async def execute(self) -> None:
         """Main execution method - orchestrates the entire simulation."""
@@ -162,15 +164,20 @@ class SimulationRunner:
         """
         print("\nBuilding request list...")
 
-        # Calculate total requests
-        total_requests = self.persona.daily_requests * self.run.days
+        # Calculate total requests (scale_factor > 1.0 for forecast seeding growth)
+        total_requests = int(self.persona.daily_requests * self.run.days * self.scale_factor)
 
         # Calculate requests per feature based on active selected weights.
         feature_requests = self._calculate_feature_request_counts(total_requests)
         self._feature_request_counts = feature_requests
 
         # Use traffic shaper to schedule requests
-        scheduled = shape_traffic(feature_requests, mode="burst")
+        scheduled = shape_traffic(
+            feature_requests,
+            mode="burst",
+            staging_off_peak_bias=self.persona.staging_off_peak_bias,
+            environment_distribution=self.persona.environment_distribution,
+        )
 
         # Build actual request objects
         requests = []
@@ -202,6 +209,7 @@ class SimulationRunner:
                     "feature": feature,
                     "prompt_template": prompt_template,
                     "variables": variable_map,
+                    "forced_environment": sched_req.forced_environment,
                 }
             )
 
@@ -284,14 +292,35 @@ class SimulationRunner:
     async def _apply_error_injection(
         self, requests: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Apply error injection to requests based on persona config."""
-        if not self.persona.error_injection:
-            return requests
+        """Apply error injection to requests.
 
-        # Inject errors using the error_injector
-        modified = inject_errors(requests, self.persona.error_injection)
-        print(f"  Applied error injection: {self.persona.error_injection}")
-        return modified
+        Feature-level error_injection overrides persona-level for that feature's requests.
+        """
+        # Group requests by feature
+        requests_by_feature: dict[str, list[dict[str, Any]]] = {}
+        for req in requests:
+            tag = req["feature"].tag
+            requests_by_feature.setdefault(tag, []).append(req)
+
+        # Build feature lookup
+        feature_map = {f.tag: f for f in self.features}
+
+        modified_all: list[dict[str, Any]] = []
+        for tag, feature_reqs in requests_by_feature.items():
+            feature = feature_map.get(tag)
+            # Feature-level config takes priority over persona-level
+            error_config = (
+                feature.error_injection if (feature and feature.error_injection)
+                else self.persona.error_injection
+            )
+            if error_config:
+                modified = inject_errors(feature_reqs, error_config)
+                print(f"  Applied error injection to {tag}: {error_config}")
+                modified_all.extend(modified)
+            else:
+                modified_all.extend(feature_reqs)
+
+        return modified_all
 
     async def _execute_requests(self, requests: list[dict[str, Any]]) -> None:
         """Execute requests with concurrency control.
@@ -307,8 +336,17 @@ class SimulationRunner:
                 "requests": 0,
                 "success": 0,
                 "errors": 0,
+                "blocked": 0,
                 "status_codes": {},
                 "latencies": [],
+                "guardrail": {
+                    "scanned": 0,
+                    "flagged": 0,
+                    "blocked": 0,
+                    "pii": 0,
+                    "injection": 0,
+                    "toxicity": 0,
+                },
             }
 
         # Create semaphore for concurrency control
@@ -354,6 +392,7 @@ class SimulationRunner:
             prompt_template: PromptTemplate = request_data["prompt_template"]
             variables: dict = request_data["variables"]
             error_type: str | None = request_data.get("error_type")
+            forced_environment: str | None = request_data.get("forced_environment")
 
             # Track this request
             self.results[feature.tag]["requests"] += 1
@@ -384,15 +423,65 @@ class SimulationRunner:
                     error_type,
                     request_config=resolved_request_config,
                     extra_headers=resolved_extra_headers,
+                    forced_environment=forced_environment,
                 )
 
                 # Execute request (streaming or standard)
                 start_time = time.time()
                 if http_request["body"].get("stream"):
-                    status, response_body = await self._send_streaming_request(client, http_request)
+                    status, response_body, response_headers = await self._send_streaming_request(
+                        client, http_request
+                    )
                 else:
-                    status, response_body = await self._send_standard_request(client, http_request)
+                    status, response_body, response_headers = await self._send_standard_request(
+                        client, http_request
+                    )
                 latency_ms = int((time.time() - start_time) * 1000)
+
+                # Parse guardrail response headers
+                guardrail_status = response_headers.get("x-preto-guardrail-status", "none")
+                guardrail_pii = response_headers.get("x-preto-guardrail-pii-detected", "false") == "true"
+                guardrail_categories = [
+                    c.strip()
+                    for c in response_headers.get("x-preto-guardrail-categories", "").split(",")
+                    if c.strip()
+                ]
+
+                # Accumulate guardrail metrics
+                grail = self.results[feature.tag]["guardrail"]
+                if guardrail_status != "none":
+                    grail["scanned"] += 1
+                    if guardrail_status == "flagged":
+                        grail["flagged"] += 1
+                    elif guardrail_status == "blocked":
+                        grail["blocked"] += 1
+                    if guardrail_pii:
+                        grail["pii"] += 1
+                    if "injection" in guardrail_categories:
+                        grail["injection"] += 1
+                    if "toxicity" in guardrail_categories:
+                        grail["toxicity"] += 1
+
+                # Handle guardrail-blocked 403 (not a proxy/provider error)
+                if status == 403:
+                    try:
+                        body_json = json.loads(response_body)
+                    except Exception:
+                        body_json = {}
+                    if body_json.get("code") == "guardrail_blocked":
+                        self.results[feature.tag]["blocked"] += 1
+                        self.blocked_count += 1
+                        await sync_to_async(SimulationRequestLog.objects.create)(
+                            run=self.run,
+                            feature_tag=feature.tag,
+                            provider=feature.provider,
+                            url=str(client.base_url) + http_request["url"],
+                            request_body=http_request["body"],
+                            http_status=status,
+                            response_body=response_body[:2000],
+                            latency_ms=latency_ms,
+                        )
+                        return  # Guardrail block is expected — not an error
 
                 # Log the request
                 await sync_to_async(SimulationRequestLog.objects.create)(
@@ -447,6 +536,7 @@ class SimulationRunner:
         error_type: str | None = None,
         request_config: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
+        forced_environment: str | None = None,
     ) -> dict[str, Any]:
         """Build HTTP request dict for a feature.
 
@@ -464,9 +554,12 @@ class SimulationRunner:
         anthropic_key = resolve_env_var(self.persona.anthropic_api_key)
         nvidia_key = resolve_env_var(self.persona.nvidia_api_key)
 
-        # Select random user ID and environment
+        # Select random user ID and environment (use forced_environment if pre-assigned)
         user_id = select_random_user_id(self.persona.user_id_pool)
-        environment = select_random_environment(self.persona.environment_distribution)
+        if forced_environment:
+            environment = forced_environment
+        else:
+            environment = select_random_environment(self.persona.environment_distribution)
 
         # Build messages
         messages = [{"role": "user", "content": prompt}]
@@ -597,14 +690,11 @@ class SimulationRunner:
 
     async def _send_standard_request(
         self, client: httpx.AsyncClient, http_request: dict[str, Any]
-    ) -> tuple[int, str]:
+    ) -> tuple[int, str, dict[str, str]]:
         """Send a standard (non-streaming) HTTP request.
 
         Returns:
-            (http_status, response_text)
-
-        Raises:
-            httpx.HTTPError: On HTTP errors
+            (http_status, response_text, response_headers)
         """
         response = await client.post(
             http_request["url"],
@@ -613,16 +703,19 @@ class SimulationRunner:
             timeout=120.0,
         )
         body = response.text
-        response.raise_for_status()
-        return response.status_code, body
+        headers = dict(response.headers)
+        # Only raise for non-guardrail errors (403 guardrail blocks handled by caller)
+        if response.status_code != 403:
+            response.raise_for_status()
+        return response.status_code, body, headers
 
     async def _send_streaming_request(
         self, client: httpx.AsyncClient, http_request: dict[str, Any]
-    ) -> tuple[int, str]:
+    ) -> tuple[int, str, dict[str, str]]:
         """Send a streaming HTTP request and consume the stream.
 
         Returns:
-            (http_status, first_chunk_preview)
+            (http_status, first_chunk_preview, response_headers)
         """
         chunks: list[bytes] = []
         async with client.stream(
@@ -633,19 +726,44 @@ class SimulationRunner:
             timeout=300.0,
         ) as response:
             response.raise_for_status()
+            headers = dict(response.headers)
             async for chunk in response.aiter_bytes():
                 if sum(len(c) for c in chunks) < 500:
                     chunks.append(chunk)
-        return response.status_code, b"".join(chunks).decode("utf-8", errors="replace")
+        return response.status_code, b"".join(chunks).decode("utf-8", errors="replace"), headers
 
     async def _save_results(self) -> None:
         """Save results to SimulationRun model."""
         print("\nSaving results...")
 
+        # Aggregate guardrail metrics across all features
+        agg = {
+            "total_scanned": 0,
+            "total_flagged": 0,
+            "total_blocked": 0,
+            "pii_detections": 0,
+            "injection_detections": 0,
+            "toxicity_detections": 0,
+            "category_breakdown": {"pii": 0, "injection": 0, "toxicity": 0},
+        }
+        for stats in self.results.values():
+            grail = stats.get("guardrail", {})
+            agg["total_scanned"] += grail.get("scanned", 0)
+            agg["total_flagged"] += grail.get("flagged", 0)
+            agg["total_blocked"] += grail.get("blocked", 0)
+            agg["pii_detections"] += grail.get("pii", 0)
+            agg["injection_detections"] += grail.get("injection", 0)
+            agg["toxicity_detections"] += grail.get("toxicity", 0)
+            agg["category_breakdown"]["pii"] += grail.get("pii", 0)
+            agg["category_breakdown"]["injection"] += grail.get("injection", 0)
+            agg["category_breakdown"]["toxicity"] += grail.get("toxicity", 0)
+
         # Update run fields
         self.run.successful_requests = self.success_count
         self.run.failed_requests = self.error_count
         self.run.feature_breakdown = self.results
+        if agg["total_scanned"] > 0:
+            self.run.guardrail_results = agg
 
         # Save to database (use sync_to_async for sync DB operations)
         await sync_to_async(
@@ -655,6 +773,7 @@ class SimulationRunner:
                     "failed_requests",
                     "feature_breakdown",
                     "error_log",
+                    "guardrail_results",
                 ]
             )
         )()

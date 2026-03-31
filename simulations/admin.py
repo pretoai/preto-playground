@@ -11,7 +11,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
-from simulations.models import SimulationRun, SimulationRequestLog
+from simulations.models import SimulationRun, SimulationRequestLog, ForecastSeedRun
 
 
 @admin.register(SimulationRun)
@@ -73,6 +73,13 @@ class SimulationRunAdmin(ModelAdmin):
             },
         ),
         (
+            "Guardrail Results (Read-Only)",
+            {
+                "fields": ["guardrail_results"],
+                "classes": ["collapse"],
+            },
+        ),
+        (
             "Timing (Read-Only)",
             {
                 "fields": [
@@ -93,6 +100,7 @@ class SimulationRunAdmin(ModelAdmin):
         "feature_breakdown",
         "recommendation_results",
         "error_log",
+        "guardrail_results",
         "started_at",
         "completed_at",
         "created_at",
@@ -343,6 +351,44 @@ class SimulationRequestLogAdmin(ModelAdmin):
             return format_html('<span style="color:#EF4444;">✗ {}</span>', obj.error[:60])
         return format_html('<span style="color:#10B981;">✓</span>')
     has_error.short_description = "Error"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ForecastSeedRun)
+class ForecastSeedRunAdmin(ModelAdmin):
+    """Read-only admin for forecast seeding runs."""
+
+    list_display = [
+        "id",
+        "persona",
+        "weeks",
+        "growth_rate",
+        "status",
+        "created_at",
+        "completed_at",
+    ]
+    list_filter = ["status", "persona", "created_at"]
+    search_fields = ["persona__name", "persona__slug"]
+    ordering = ["-created_at"]
+    list_per_page = 25
+
+    readonly_fields = [
+        "persona",
+        "weeks",
+        "growth_rate",
+        "spike_days",
+        "spike_multiplier",
+        "simulation_run_ids",
+        "status",
+        "started_at",
+        "completed_at",
+        "created_at",
+    ]
 
     def has_add_permission(self, request):
         return False

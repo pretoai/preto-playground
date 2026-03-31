@@ -100,6 +100,12 @@ class Persona(models.Model):
         help_text='Error scenarios with rates (e.g., {"invalid_model": {"rate": 0.05}})',
     )
 
+    # Off-peak staging bias (for Rule 8 — time-of-day waste)
+    staging_off_peak_bias = models.BooleanField(
+        default=False,
+        help_text="When True, staging/dev requests biased to 00:00–06:00 UTC window",
+    )
+
     # Verification
     expected_recommendations = models.JSONField(
         default=list,
@@ -190,6 +196,13 @@ class Feature(models.Model):
         default=dict,
         blank=True,
         help_text="Additional request headers to send after template resolution",
+    )
+
+    # Feature-level error injection (overrides persona-level for this feature)
+    error_injection = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Feature-level error injection config, overrides persona-level (e.g., {"rate_limit_429": {"rate": 0.07}})',
     )
 
     # Duplicate injection

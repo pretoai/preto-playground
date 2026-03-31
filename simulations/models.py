@@ -72,6 +72,15 @@ class SimulationRun(models.Model):
         blank=True,
         help_text='List of errors encountered during the run',
     )
+    guardrail_results = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            'Guardrail scan aggregates: {"total_scanned": N, "total_flagged": N, '
+            '"total_blocked": N, "pii_detections": N, "injection_detections": N, '
+            '"toxicity_detections": N, "category_breakdown": {...}}'
+        ),
+    )
 
     # Timing
     started_at = models.DateTimeField(
@@ -165,3 +174,50 @@ class SimulationRequestLog(models.Model):
     def __str__(self) -> str:
         status = self.http_status or "ERR"
         return f"Run#{self.run_id} [{self.feature_tag}] {status} — {self.url}"
+
+
+class ForecastSeedRun(models.Model):
+    """Tracks a multi-week forecast seeding run across multiple SimulationRuns."""
+
+    persona = models.ForeignKey(
+        "personas.Persona",
+        on_delete=models.CASCADE,
+        related_name="forecast_seed_runs",
+        help_text="Persona being seeded",
+    )
+    weeks = models.IntegerField(help_text="Number of weeks to simulate")
+    growth_rate = models.FloatField(
+        default=1.15,
+        help_text="Weekly growth multiplier (e.g., 1.15 = 15% growth per week)",
+    )
+    spike_days = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Relative day numbers for traffic spikes (e.g., [12, 22])",
+    )
+    spike_multiplier = models.FloatField(
+        default=3.0,
+        help_text="Traffic multiplier on spike days",
+    )
+    simulation_run_ids = models.JSONField(
+        default=list,
+        help_text="List of SimulationRun PKs created during this seed run",
+    )
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("running", "Running"),
+        ("completed", "Completed"),
+        ("failed", "Failed"),
+    ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="pending")
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Forecast Seed Run"
+        verbose_name_plural = "Forecast Seed Runs"
+
+    def __str__(self) -> str:
+        return f"ForecastSeed #{self.pk} — {self.persona.name} ({self.status})"

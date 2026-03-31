@@ -2,9 +2,10 @@
 """Setup script to create test workspaces in preto-api for personas.
 
 This script:
-1. Signs up users for Sam, Alex, and Jordan via preto-api REST endpoints
+1. Signs up users for Sam, Alex, Jordan, Guarda, and Kai via preto-api REST endpoints
 2. Creates API keys for each workspace
-3. Outputs the keys to stdout for copying to .env file
+3. Configures guardrail settings for Guarda's workspace
+4. Outputs the keys to stdout for copying to .env file
 
 Usage:
     python scripts/setup_workspaces.py
@@ -28,18 +29,71 @@ PERSONAS = [
         "email": "sam-playground@example.com",
         "password": "PlaygroundTest123!",
         "env_var": "PRETO_KEY_SAM",
+        "guardrails": None,
     },
     {
         "name": "Alex",
         "email": "alex-playground@example.com",
         "password": "PlaygroundTest123!",
         "env_var": "PRETO_KEY_ALEX",
+        "guardrails": None,
     },
     {
         "name": "Jordan",
         "email": "jordan-playground@example.com",
         "password": "PlaygroundTest123!",
         "env_var": "PRETO_KEY_JORDAN",
+        "guardrails": None,
+    },
+    {
+        "name": "Guarda",
+        "email": "guarda-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_GUARDA",
+        # Content safety guardrails enabled in observe mode for Phase 2 testing.
+        # Change guardrails_mode to "enforce" to test blocking behavior.
+        "guardrails": {
+            "guardrails_enabled": True,
+            "guardrails_mode": "observe",
+            "guardrails_pii_enabled": True,
+            "guardrails_injection_enabled": True,
+            "guardrails_toxicity_enabled": True,
+        },
+    },
+    {
+        "name": "Kai",
+        "email": "kai-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_KAI",
+        "guardrails": None,
+    },
+    {
+        "name": "Coda",
+        "email": "coda-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_CODA",
+        "guardrails": None,
+    },
+    {
+        "name": "Sela",
+        "email": "sela-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_SELA",
+        "guardrails": None,
+    },
+    {
+        "name": "Zara",
+        "email": "zara-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_ZARA",
+        "guardrails": None,
+    },
+    {
+        "name": "Rex",
+        "email": "rex-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_REX",
+        "guardrails": None,
     },
 ]
 
@@ -49,14 +103,16 @@ def setup_workspace(
     name: str,
     email: str,
     password: str,
+    guardrails: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Setup a workspace by signing up and creating an API key.
+    """Setup a workspace by signing up, creating an API key, and optionally configuring guardrails.
 
     Args:
         base_url: preto-api base URL (e.g., http://localhost:8000)
         name: Persona name
         email: User email
         password: User password
+        guardrails: Optional guardrail settings to apply to this workspace
 
     Returns:
         Dict with 'email', 'api_key', 'workspace_id'
@@ -133,6 +189,25 @@ def setup_workspace(
         print(f"✅ Created API key: {api_key[:20]}...")
         print(f"   Workspace ID: {workspace_id}")
 
+        # Step 3: Apply guardrail settings if specified
+        if guardrails and workspace_id:
+            print(f"\nConfiguring guardrails for {name}...")
+            settings_response = client.patch(
+                "/api/v1/settings/workspace",
+                headers=headers,
+                json=guardrails,
+            )
+            if settings_response.status_code in (200, 204):
+                print(f"✅ Guardrails configured:")
+                for k, v in guardrails.items():
+                    print(f"   {k}: {v}")
+            else:
+                print(
+                    f"⚠️  Could not apply guardrail settings "
+                    f"(HTTP {settings_response.status_code}): {settings_response.text[:200]}\n"
+                    f"   Configure manually in preto-api settings: {guardrails}"
+                )
+
         return {
             "name": name,
             "email": email,
@@ -160,7 +235,7 @@ def main():
     print("Preto Playground - Workspace Setup")
     print(f"{'=' * 60}")
     print(f"\npreto-api URL: {base_url}")
-    print("Creating test workspaces for Sam, Alex, and Jordan...\n")
+    print("Creating test workspaces for Sam, Alex, Jordan, Guarda, Kai, Coda, Sela, Zara, and Rex...\n")
 
     # Check if preto-api is running (try /health or just check connectivity)
     try:
@@ -187,6 +262,7 @@ def main():
                 name=persona["name"],
                 email=persona["email"],
                 password=persona["password"],
+                guardrails=persona.get("guardrails"),
             )
             result["env_var"] = persona["env_var"]
             results.append(result)

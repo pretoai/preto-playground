@@ -80,6 +80,21 @@ def generate_summary(run: SimulationRun) -> str:
         if missing:
             lines.append(f"  Missing:  {', '.join(missing)}")
 
+    # Guardrail results
+    if run.guardrail_results and run.guardrail_results.get("total_scanned", 0) > 0:
+        gr = run.guardrail_results
+        lines.append(f"\nGuardrail Results:")
+        lines.append(
+            f"  Scanned: {gr.get('total_scanned', 0)}  "
+            f"Flagged: {gr.get('total_flagged', 0)}  "
+            f"Blocked: {gr.get('total_blocked', 0)}"
+        )
+        lines.append(
+            f"  PII: {gr.get('pii_detections', 0)}  "
+            f"Injection: {gr.get('injection_detections', 0)}  "
+            f"Toxicity: {gr.get('toxicity_detections', 0)}"
+        )
+
     # Errors
     if run.error_log:
         lines.append(f"\nErrors ({len(run.error_log)}):")
