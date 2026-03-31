@@ -26,7 +26,7 @@ class TestBuildOpenAIChatRequest:
             environment="production",
         )
 
-        assert request["url"] == "/chat/completions"
+        assert request["url"] == "/v1/openai/chat/completions"
         assert request["headers"]["X-Preto-Key"] == "pk_test_123"
         assert request["headers"]["Authorization"] == "Bearer sk_test_456"
         assert request["headers"]["X-Preto-Feature"] == "test-feature"
@@ -86,7 +86,7 @@ class TestBuildOpenAIEmbeddingsRequest:
             environment="production",
         )
 
-        assert request["url"] == "/embeddings"
+        assert request["url"] == "/v1/openai/embeddings"
         assert request["headers"]["X-Preto-Key"] == "pk_test_123"
         assert request["headers"]["Authorization"] == "Bearer sk_test_456"
         assert request["body"]["model"] == "text-embedding-3-large"

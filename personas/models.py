@@ -148,6 +148,8 @@ class Feature(models.Model):
         ("openai", "OpenAI"),
         ("anthropic", "Anthropic"),
         ("nvidia", "NVIDIA NIM"),
+        ("elevenlabs", "ElevenLabs"),
+        ("deepgram", "Deepgram"),
     ]
     provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES, default="openai")
 
@@ -178,6 +180,16 @@ class Feature(models.Model):
     )
     system_prompt = models.TextField(
         blank=True, help_text="System prompt for chat models (can be bloated for testing)"
+    )
+    request_config = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Provider-specific request config (e.g., voice, response_format, voice_id, query params)",
+    )
+    extra_headers = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Additional request headers to send after template resolution",
     )
 
     # Duplicate injection

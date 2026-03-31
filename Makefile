@@ -1,4 +1,4 @@
-.PHONY: setup migrate admin serve setup-workspaces load-personas run estimate verify test lint format clean
+.PHONY: setup migrate admin serve setup-workspaces load-personas sync-phase2-personas run estimate verify test lint format clean
 
 setup:
 	uv sync --all-extras
@@ -17,6 +17,9 @@ setup-workspaces:
 
 load-personas:
 	python manage.py load_personas $(if $(RESET),--reset) $(if $(DRY_RUN),--dry-run) $(if $(PERSONA),--persona $(PERSONA))
+
+sync-phase2-personas:
+	python manage.py sync_phase2_personas $(if $(DRY_RUN),--dry-run) $(if $(PERSONA),--persona $(PERSONA)) $(if $(SOURCE),--source $(SOURCE))
 
 run:
 	@if [ -z "$(RUN_ID)" ]; then \

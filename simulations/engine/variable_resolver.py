@@ -23,17 +23,23 @@ from faker import Faker
 # Global faker instance
 fake = Faker()
 
-# Counter for sequential variables (keyed by variable name)
+# Counter for sequential variables (scoped key, not just variable name)
 _sequential_counters: dict[str, int] = {}
 
 
-def resolve_variable(name: str, variable_type: str, config: dict[str, Any]) -> str:
+def resolve_variable(
+    name: str,
+    variable_type: str,
+    config: dict[str, Any],
+    scope: str | None = None,
+) -> str:
     """Resolve a single variable based on its type and config.
 
     Args:
         name: Variable name (used for sequential counters)
         variable_type: One of 7 supported types
         config: Type-specific configuration
+        scope: Optional namespace for stateful variables like sequential
 
     Returns:
         Resolved value as string
@@ -50,14 +56,15 @@ def resolve_variable(name: str, variable_type: str, config: dict[str, Any]) -> s
         return str(round(value, decimals))
 
     elif variable_type == "sequential":
+        counter_key = f"{scope}:{name}" if scope else name
         # Initialize counter for this variable if not exists
-        if name not in _sequential_counters:
-            _sequential_counters[name] = 0
+        if counter_key not in _sequential_counters:
+            _sequential_counters[counter_key] = 0
 
         # Get current value and increment counter
         values = config["values"]
-        index = _sequential_counters[name] % len(values)
-        _sequential_counters[name] += 1
+        index = _sequential_counters[counter_key] % len(values)
+        _sequential_counters[counter_key] += 1
         return str(values[index])
 
     elif variable_type == "uuid":
@@ -77,12 +84,17 @@ def resolve_variable(name: str, variable_type: str, config: dict[str, Any]) -> s
         raise ValueError(f"Unknown variable type: {variable_type}")
 
 
-def resolve_template(template: str, variables: dict[str, tuple[str, dict[str, Any]]]) -> str:
+def resolve_template(
+    template: str,
+    variables: dict[str, tuple[str, dict[str, Any]]],
+    scope: str | None = None,
+) -> str:
     """Resolve all {{variable}} placeholders in a template.
 
     Args:
         template: String with {{variable}} placeholders
         variables: Dict mapping variable names to (type, config) tuples
+        scope: Optional namespace for stateful variable resolution
 
     Returns:
         Template with all placeholders resolved
@@ -99,9 +111,60 @@ def resolve_template(template: str, variables: dict[str, tuple[str, dict[str, An
     for name, (variable_type, config) in variables.items():
         placeholder = f"{{{{{name}}}}}"  # {{variable_name}}
         if placeholder in result:
-            value = resolve_variable(name, variable_type, config)
+            value = resolve_variable(name, variable_type, config, scope=scope)
             result = result.replace(placeholder, value)
     return result
+
+
+def resolve_data_templates(
+    value: Any,
+    variables: dict[str, tuple[str, dict[str, Any]]],
+    scope: str | None = None,
+) -> Any:
+    """Resolve template strings recursively inside dict/list/scalar payloads."""
+    if isinstance(value, str):
+        return resolve_template(value, variables, scope=scope)
+    if isinstance(value, list):
+        return [resolve_data_templates(item, variables, scope=scope) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: resolve_data_templates(item, variables, scope=scope)
+            for key, item in value.items()
+        }
+    return value
+
+
+def resolve_variable_values(
+    variables: dict[str, tuple[str, dict[str, Any]]],
+    scope: str | None = None,
+) -> dict[str, str]:
+    """Resolve each variable exactly once and return scalar values."""
+    return {
+        name: resolve_variable(name, variable_type, config, scope=scope)
+        for name, (variable_type, config) in variables.items()
+    }
+
+
+def apply_resolved_values(template: str, values: dict[str, str]) -> str:
+    """Apply already-resolved variable values to a template string."""
+    result = template
+    for name, value in values.items():
+        result = result.replace(f"{{{{{name}}}}}", value)
+    return result
+
+
+def apply_resolved_values_to_data(value: Any, values: dict[str, str]) -> Any:
+    """Apply already-resolved values recursively inside dict/list/scalar payloads."""
+    if isinstance(value, str):
+        return apply_resolved_values(value, values)
+    if isinstance(value, list):
+        return [apply_resolved_values_to_data(item, values) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: apply_resolved_values_to_data(item, values)
+            for key, item in value.items()
+        }
+    return value
 
 
 def resolve_env_var(value: str) -> str:

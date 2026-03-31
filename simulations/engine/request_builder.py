@@ -18,6 +18,8 @@ def build_openai_chat_request(
     streaming: bool = False,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build an OpenAI /chat/completions request.
 
@@ -49,6 +51,8 @@ def build_openai_chat_request(
         body["temperature"] = temperature
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
+    if request_config:
+        body.update(request_config)
 
     # Build headers
     headers = {
@@ -59,6 +63,8 @@ def build_openai_chat_request(
         "X-Preto-User-Id": user_id,
         "X-Preto-Environment": environment,
     }
+    if extra_headers:
+        headers.update(extra_headers)
 
     return {
         "url": "/v1/openai/chat/completions",
@@ -75,6 +81,8 @@ def build_openai_embeddings_request(
     openai_api_key: str,
     user_id: str,
     environment: str,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build an OpenAI /embeddings request.
 
@@ -94,6 +102,8 @@ def build_openai_embeddings_request(
         "model": model,
         "input": input_text,
     }
+    if request_config:
+        body.update(request_config)
 
     headers = {
         "Content-Type": "application/json",
@@ -103,6 +113,8 @@ def build_openai_embeddings_request(
         "X-Preto-User-Id": user_id,
         "X-Preto-Environment": environment,
     }
+    if extra_headers:
+        headers.update(extra_headers)
 
     return {
         "url": "/v1/openai/embeddings",
@@ -123,6 +135,8 @@ def build_anthropic_messages_request(
     streaming: bool = False,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build an Anthropic /messages request.
 
@@ -158,6 +172,8 @@ def build_anthropic_messages_request(
         body["stream"] = True
     if temperature is not None:
         body["temperature"] = temperature
+    if request_config:
+        body.update(request_config)
 
     # Build headers (Anthropic uses different header names)
     headers = {
@@ -169,6 +185,8 @@ def build_anthropic_messages_request(
         "X-Preto-User-Id": user_id,
         "X-Preto-Environment": environment,
     }
+    if extra_headers:
+        headers.update(extra_headers)
 
     return {
         "url": "/v1/anthropic/messages",
@@ -188,6 +206,8 @@ def build_nvidia_request(
     streaming: bool = False,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build an NVIDIA NIM /chat/completions request.
 
@@ -223,6 +243,8 @@ def build_nvidia_request(
         body["temperature"] = temperature
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
+    if request_config:
+        body.update(request_config)
 
     headers = {
         "Content-Type": "application/json",
@@ -232,9 +254,130 @@ def build_nvidia_request(
         "X-Preto-User-Id": user_id,
         "X-Preto-Environment": environment,
     }
+    if extra_headers:
+        headers.update(extra_headers)
 
     return {
         "url": "/v1/nvidia/chat/completions",
+        "headers": headers,
+        "body": body,
+    }
+
+
+def build_openai_tts_request(
+    feature_tag: str,
+    model: str,
+    input_text: str,
+    voice: str,
+    preto_api_key: str,
+    openai_api_key: str,
+    user_id: str,
+    environment: str,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build an OpenAI /audio/speech request."""
+    body: dict[str, Any] = {
+        "model": model,
+        "input": input_text,
+        "voice": voice,
+    }
+    if request_config:
+        body.update(request_config)
+
+    headers = {
+        "Content-Type": "application/json",
+        "X-Preto-Key": preto_api_key,
+        "Authorization": f"Bearer {openai_api_key}",
+        "X-Preto-Feature": feature_tag,
+        "X-Preto-User-Id": user_id,
+        "X-Preto-Environment": environment,
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
+    return {
+        "url": "/v1/openai/audio/speech",
+        "headers": headers,
+        "body": body,
+    }
+
+
+def build_elevenlabs_tts_request(
+    feature_tag: str,
+    model: str,
+    input_text: str,
+    endpoint: str,
+    preto_api_key: str,
+    elevenlabs_api_key: str,
+    user_id: str,
+    environment: str,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build an ElevenLabs text-to-speech request."""
+    body: dict[str, Any] = {
+        "text": input_text,
+        "model_id": model,
+    }
+    if request_config:
+        body.update(request_config)
+
+    headers = {
+        "Content-Type": "application/json",
+        "xi-api-key": elevenlabs_api_key,
+        "X-Preto-Key": preto_api_key,
+        "X-Preto-Feature": feature_tag,
+        "X-Preto-User-Id": user_id,
+        "X-Preto-Environment": environment,
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
+    return {
+        "url": f"/v1/elevenlabs{endpoint}",
+        "headers": headers,
+        "body": body,
+    }
+
+
+def build_deepgram_tts_request(
+    feature_tag: str,
+    model: str,
+    input_text: str,
+    endpoint: str,
+    preto_api_key: str,
+    deepgram_api_key: str,
+    user_id: str,
+    environment: str,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build a Deepgram /speak request."""
+    body: dict[str, Any] = {
+        "text": input_text,
+    }
+    if request_config:
+        body.update(request_config)
+
+    url = f"/v1/deepgram{endpoint}"
+    if model and "model=" not in endpoint:
+        separator = "&" if "?" in endpoint else "?"
+        url = f"{url}{separator}model={model}"
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Token {deepgram_api_key}",
+        "X-Preto-Key": preto_api_key,
+        "X-Preto-Feature": feature_tag,
+        "X-Preto-User-Id": user_id,
+        "X-Preto-Environment": environment,
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
+    return {
+        "url": url,
         "headers": headers,
         "body": body,
     }

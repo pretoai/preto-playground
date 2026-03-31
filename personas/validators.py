@@ -48,7 +48,7 @@ def validate_error_injection(value: dict[str, Any]) -> None:
     if not value:
         return
 
-    allowed_types = {"invalid_model", "rate_limit_429", "timeout", "server_error_500"}
+    allowed_types = {"invalid_model"}
     for error_type, config in value.items():
         if error_type not in allowed_types:
             raise ValidationError(
@@ -76,6 +76,11 @@ def validate_expected_recommendations(value: list[str]) -> None:
         "cheaper_embeddings",
         "prompt_optimization",
         "rate_limit_waste",
+        "semantic_caching",
+        "context_window_stuffing",
+        "tts_model_downgrade",
+        "tts_duplicate_detection",
+        "agent_run_cost_anomaly",
     }
     for rec in value:
         # Accept both plain strings and rich dicts with a 'type' key

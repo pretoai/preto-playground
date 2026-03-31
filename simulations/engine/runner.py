@@ -27,14 +27,22 @@ from simulations.engine.duplicate_injector import inject_duplicates
 from simulations.engine.error_injector import inject_errors
 from simulations.engine.request_builder import (
     build_anthropic_messages_request,
+    build_deepgram_tts_request,
+    build_elevenlabs_tts_request,
     build_nvidia_request,
     build_openai_chat_request,
     build_openai_embeddings_request,
+    build_openai_tts_request,
     select_random_environment,
     select_random_user_id,
 )
 from simulations.engine.traffic_shaper import shape_traffic
-from simulations.engine.variable_resolver import resolve_env_var, resolve_template
+from simulations.engine.variable_resolver import (
+    apply_resolved_values,
+    apply_resolved_values_to_data,
+    resolve_env_var,
+    resolve_variable_values,
+)
 from simulations.models import SimulationRun, SimulationRequestLog
 
 
@@ -53,6 +61,7 @@ class SimulationRunner:
         self.results: dict[str, dict[str, Any]] = {}
         self.error_count = 0
         self.success_count = 0
+        self._feature_request_counts: dict[str, int] = {}
 
     async def execute(self) -> None:
         """Main execution method - orchestrates the entire simulation."""
@@ -156,17 +165,9 @@ class SimulationRunner:
         # Calculate total requests
         total_requests = self.persona.daily_requests * self.run.days
 
-        # Calculate requests per feature based on weights
-        feature_requests: dict[str, int] = {}
-        remaining = total_requests
-        for i, feature in enumerate(self.features):
-            if i == len(self.features) - 1:
-                # Last feature gets remaining requests (handles rounding)
-                count = remaining
-            else:
-                count = int(total_requests * (feature.weight / 100))
-                remaining -= count
-            feature_requests[feature.tag] = count
+        # Calculate requests per feature based on active selected weights.
+        feature_requests = self._calculate_feature_request_counts(total_requests)
+        self._feature_request_counts = feature_requests
 
         # Use traffic shaper to schedule requests
         scheduled = shape_traffic(feature_requests, mode="burst")
@@ -211,6 +212,23 @@ class SimulationRunner:
         requests = await self._apply_error_injection(requests)
 
         return requests
+
+    def _calculate_feature_request_counts(self, total_requests: int) -> dict[str, int]:
+        """Allocate request counts proportionally across the selected feature set."""
+        total_weight = sum(feature.weight for feature in self.features)
+        if total_weight <= 0:
+            raise ValueError("Selected features must have a total weight greater than 0")
+
+        feature_requests: dict[str, int] = {}
+        remaining = total_requests
+        for i, feature in enumerate(self.features):
+            if i == len(self.features) - 1:
+                count = remaining
+            else:
+                count = int(total_requests * (feature.weight / total_weight))
+                remaining -= count
+            feature_requests[feature.tag] = count
+        return feature_requests
 
     async def _apply_duplicate_injection(
         self, requests: list[dict[str, Any]]
@@ -344,11 +362,28 @@ class SimulationRunner:
             start_time = time.time()
             try:
                 # Resolve template variables
-                resolved_prompt = resolve_template(prompt_template.content, variables)
+                scope = f"run:{self.run.id}:feature:{feature.tag}"
+                resolved_values = resolve_variable_values(
+                    variables,
+                    scope=scope,
+                )
+                resolved_prompt = apply_resolved_values(prompt_template.content, resolved_values)
+                resolved_request_config = apply_resolved_values_to_data(
+                    feature.request_config,
+                    resolved_values,
+                )
+                resolved_extra_headers = apply_resolved_values_to_data(
+                    feature.extra_headers,
+                    resolved_values,
+                )
 
                 # Build HTTP request based on provider and endpoint
                 http_request = await self._build_http_request(
-                    feature, resolved_prompt, error_type
+                    feature,
+                    resolved_prompt,
+                    error_type,
+                    request_config=resolved_request_config,
+                    extra_headers=resolved_extra_headers,
                 )
 
                 # Execute request (streaming or standard)
@@ -406,7 +441,12 @@ class SimulationRunner:
                     print(f"     {traceback.format_exc()[:500]}")
 
     async def _build_http_request(
-        self, feature: Feature, prompt: str, error_type: str | None = None
+        self,
+        feature: Feature,
+        prompt: str,
+        error_type: str | None = None,
+        request_config: dict[str, Any] | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Build HTTP request dict for a feature.
 
@@ -422,6 +462,7 @@ class SimulationRunner:
         preto_key = resolve_env_var(self.persona.preto_api_key)
         openai_key = resolve_env_var(self.persona.openai_api_key)
         anthropic_key = resolve_env_var(self.persona.anthropic_api_key)
+        nvidia_key = resolve_env_var(self.persona.nvidia_api_key)
 
         # Select random user ID and environment
         user_id = select_random_user_id(self.persona.user_id_pool)
@@ -453,6 +494,8 @@ class SimulationRunner:
                     streaming=feature.streaming,
                     temperature=feature.temperature,
                     max_tokens=feature.max_tokens,
+                    request_config=request_config,
+                    extra_headers=extra_headers,
                 )
             elif feature.endpoint == "/embeddings":
                 return build_openai_embeddings_request(
@@ -463,6 +506,24 @@ class SimulationRunner:
                     openai_api_key=openai_key,
                     user_id=user_id,
                     environment=environment,
+                    request_config=request_config,
+                    extra_headers=extra_headers,
+                )
+            elif feature.endpoint == "/audio/speech":
+                voice = "alloy"
+                if request_config and isinstance(request_config.get("voice"), str):
+                    voice = request_config.pop("voice")
+                return build_openai_tts_request(
+                    feature_tag=feature.tag,
+                    model=model,
+                    input_text=prompt,
+                    voice=voice,
+                    preto_api_key=preto_key,
+                    openai_api_key=openai_key,
+                    user_id=user_id,
+                    environment=environment,
+                    request_config=request_config,
+                    extra_headers=extra_headers,
                 )
         elif feature.provider == "anthropic":
             return build_anthropic_messages_request(
@@ -477,10 +538,11 @@ class SimulationRunner:
                 streaming=feature.streaming,
                 temperature=feature.temperature,
                 max_tokens=feature.max_tokens,
+                request_config=request_config,
+                extra_headers=extra_headers,
             )
 
         elif feature.provider == "nvidia":
-            nvidia_key = resolve_env_var(self.persona.nvidia_api_key)
             # Add system prompt as first message if present (OpenAI-compatible format)
             if feature.system_prompt:
                 messages.insert(0, {"role": "system", "content": feature.system_prompt})
@@ -495,6 +557,40 @@ class SimulationRunner:
                 streaming=feature.streaming,
                 temperature=feature.temperature,
                 max_tokens=feature.max_tokens,
+                request_config=request_config,
+                extra_headers=extra_headers,
+            )
+        elif feature.provider == "elevenlabs":
+            elevenlabs_key = openai_key
+            if request_config and isinstance(request_config.get("api_key_env"), str):
+                elevenlabs_key = resolve_env_var(request_config.pop("api_key_env"))
+            return build_elevenlabs_tts_request(
+                feature_tag=feature.tag,
+                model=model,
+                input_text=prompt,
+                endpoint=feature.endpoint,
+                preto_api_key=preto_key,
+                elevenlabs_api_key=elevenlabs_key,
+                user_id=user_id,
+                environment=environment,
+                request_config=request_config,
+                extra_headers=extra_headers,
+            )
+        elif feature.provider == "deepgram":
+            deepgram_key = openai_key
+            if request_config and isinstance(request_config.get("api_key_env"), str):
+                deepgram_key = resolve_env_var(request_config.pop("api_key_env"))
+            return build_deepgram_tts_request(
+                feature_tag=feature.tag,
+                model=model,
+                input_text=prompt,
+                endpoint=feature.endpoint,
+                preto_api_key=preto_key,
+                deepgram_api_key=deepgram_key,
+                user_id=user_id,
+                environment=environment,
+                request_config=request_config,
+                extra_headers=extra_headers,
             )
 
         raise ValueError(f"Unsupported provider/endpoint: {feature.provider}/{feature.endpoint}")

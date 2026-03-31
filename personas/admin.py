@@ -223,6 +223,8 @@ class FeatureAdmin(ModelAdmin):
                     "temperature",
                     "max_tokens",
                     "system_prompt",
+                    "request_config",
+                    "extra_headers",
                 ],
             },
         ),

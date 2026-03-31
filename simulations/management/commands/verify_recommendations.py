@@ -9,9 +9,12 @@ Usage:
     python manage.py verify_recommendations <run_id>
 """
 
+from typing import Any
+
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
+from simulations.engine.variable_resolver import resolve_env_var
 from simulations.models import SimulationRun
 from simulations.models_external import PretoRecommendation
 
@@ -20,6 +23,13 @@ class Command(BaseCommand):
     """Verify that expected recommendations were generated for a simulation run."""
 
     help = "Verify recommendations against expected list"
+
+    KEY_TABLE_CANDIDATES = ("api_keys", "preto_api_keys", "keys")
+    WORKSPACE_TABLE_CANDIDATES = ("workspaces", "workspace")
+    TOKEN_COLUMN_CANDIDATES = ("key", "token", "api_key", "hashed_key", "key_hash")
+    KEY_WORKSPACE_COLUMN_CANDIDATES = ("workspace_id", "workspace_uuid")
+    WORKSPACE_ID_COLUMN_CANDIDATES = ("id", "workspace_id", "uuid")
+    WORKSPACE_NAME_COLUMN_CANDIDATES = ("name", "slug")
 
     def add_arguments(self, parser):
         """Add command arguments."""
@@ -60,48 +70,44 @@ class Command(BaseCommand):
             )
             return
 
-        self.stdout.write(f"Expected recommendations: {', '.join(expected_recommendations)}\n")
+        expected_types = [self._recommendation_type(rec) for rec in expected_recommendations]
+        self.stdout.write(f"Expected recommendations: {', '.join(expected_types)}\n")
 
-        # Get workspace_id from preto_api_key
-        # We need to query preto-api's workspaces table to get workspace_id
-        # For now, we'll use a simplified approach: check if we can connect to preto_api DB
         try:
-            # Test preto_api database connection
-            with connections["preto_api"].cursor() as cursor:
-                cursor.execute("SELECT 1")
-                self.stdout.write(
-                    self.style.SUCCESS("✅ Connected to preto_api database")
-                )
+            workspace_context = self._resolve_workspace_context(run)
         except Exception as e:
             raise CommandError(
-                f"Failed to connect to preto_api database: {str(e)}\n"
-                f"Make sure PRETO_API_DB_* environment variables are set correctly."
+                f"Failed to resolve workspace for persona '{run.persona.slug}': {str(e)}"
             )
-
-        # For now, we'll fetch all active recommendations and let the user
-        # manually verify based on workspace. In a full implementation, we would:
-        # 1. Query workspaces table to get workspace_id from API key
-        # 2. Filter recommendations by workspace_id
 
         self.stdout.write(
-            self.style.WARNING(
-                "\nNote: Full workspace_id resolution not implemented yet.\n"
-                "Listing all active recommendations from preto_api database:\n"
+            self.style.SUCCESS(
+                "✅ Connected to preto_api database"
             )
+        )
+        self.stdout.write(
+            f"Workspace: {workspace_context['workspace_name'] or 'unknown'} "
+            f"({workspace_context['workspace_id']})\n"
         )
 
         # Query recommendations from preto_api database
         try:
             recommendations = PretoRecommendation.objects.using("preto_api").filter(
-                status="active"
+                status="active",
+                workspace_id=workspace_context["workspace_id"],
             )
 
             if not recommendations.exists():
                 self.stdout.write(
-                    self.style.WARNING("No active recommendations found in preto_api database")
+                    self.style.WARNING(
+                        "No active recommendations found for this workspace in preto_api database"
+                    )
                 )
+                found_types: set[str] = set()
             else:
-                self.stdout.write(f"Found {recommendations.count()} active recommendations:\n")
+                self.stdout.write(
+                    f"Found {recommendations.count()} active recommendations for this workspace:\n"
+                )
 
                 # Group by type
                 rec_by_type: dict[str, list[PretoRecommendation]] = {}
@@ -121,39 +127,182 @@ class Command(BaseCommand):
                     if len(recs) > 3:
                         self.stdout.write(f"    ... and {len(recs) - 3} more")
 
-                # Compare with expected
                 found_types = set(rec_by_type.keys())
-                expected_set = set(expected_recommendations)
-                missing = expected_set - found_types
-                extra = found_types - expected_set
 
-                self.stdout.write(f"\n{'=' * 60}")
-                if missing:
-                    self.stdout.write(
-                        self.style.ERROR(f"❌ Missing: {', '.join(missing)}")
-                    )
-                if extra:
-                    self.stdout.write(
-                        self.style.WARNING(f"⚠️  Extra: {', '.join(extra)}")
-                    )
-                if not missing and not extra:
-                    self.stdout.write(
-                        self.style.SUCCESS("✅ All expected recommendations found!")
-                    )
+            expected_set = set(expected_types)
+            missing = expected_set - found_types
+            extra = found_types - expected_set
 
-                # Update run with results
-                run.recommendation_results = {
-                    "expected": list(expected_set),
-                    "found": list(found_types),
-                    "missing": list(missing),
-                    "extra": list(extra),
-                }
-                run.save(update_fields=["recommendation_results"])
+            self.stdout.write(f"\n{'=' * 60}")
+            if missing:
                 self.stdout.write(
-                    f"\nResults saved to SimulationRun #{run_id}.recommendation_results"
+                    self.style.ERROR(f"❌ Missing: {', '.join(sorted(missing))}")
                 )
+            if extra:
+                self.stdout.write(
+                    self.style.WARNING(f"⚠️  Extra: {', '.join(sorted(extra))}")
+                )
+            if not missing and not extra:
+                self.stdout.write(
+                    self.style.SUCCESS("✅ All expected recommendations found!")
+                )
+
+            run.recommendation_results = {
+                "workspace_id": str(workspace_context["workspace_id"]),
+                "workspace_name": workspace_context["workspace_name"],
+                "expected": sorted(expected_set),
+                "found": sorted(found_types),
+                "missing": sorted(missing),
+                "extra": sorted(extra),
+            }
+            run.save(update_fields=["recommendation_results"])
+            self.stdout.write(
+                f"\nResults saved to SimulationRun #{run_id}.recommendation_results"
+            )
 
         except Exception as e:
             raise CommandError(f"Failed to query recommendations: {str(e)}")
 
         self.stdout.write(f"{'=' * 60}\n")
+
+    def _recommendation_type(self, recommendation: str | dict[str, Any]) -> str:
+        """Normalize string and dict recommendation payloads to type strings."""
+        if isinstance(recommendation, dict):
+            rec_type = recommendation.get("type")
+            if not rec_type:
+                raise CommandError(f"Expected recommendation dict missing 'type': {recommendation}")
+            return rec_type
+        return recommendation
+
+    def _resolve_workspace_context(self, run: SimulationRun) -> dict[str, Any]:
+        """Resolve workspace_id from the persona's Preto API key."""
+        preto_key = resolve_env_var(run.persona.preto_api_key)
+        if not preto_key:
+            raise CommandError(
+                "Persona has no Preto API key configured, so workspace verification cannot be scoped."
+            )
+
+        with connections["preto_api"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+            tables = self._load_table_columns(cursor)
+            key_table, key_columns = self._find_table(
+                tables,
+                self.KEY_TABLE_CANDIDATES,
+                required_columns=self.KEY_WORKSPACE_COLUMN_CANDIDATES,
+            )
+            workspace_id = self._lookup_workspace_id(cursor, key_table, key_columns, preto_key)
+            if workspace_id is None:
+                raise CommandError(
+                    f"Could not resolve a workspace_id from key stored in '{key_table}'."
+                )
+
+            workspace_name = self._lookup_workspace_name(cursor, tables, workspace_id)
+            return {
+                "workspace_id": workspace_id,
+                "workspace_name": workspace_name,
+            }
+
+    def _load_table_columns(self, cursor) -> dict[str, set[str]]:
+        """Load public table/column metadata for schema discovery."""
+        cursor.execute(
+            """
+            SELECT table_name, column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+            """
+        )
+        tables: dict[str, set[str]] = {}
+        for table_name, column_name in cursor.fetchall():
+            tables.setdefault(table_name, set()).add(column_name)
+        return tables
+
+    def _find_table(
+        self,
+        tables: dict[str, set[str]],
+        table_candidates: tuple[str, ...],
+        required_columns: tuple[str, ...],
+    ) -> tuple[str, set[str]]:
+        """Pick the first candidate table that exists with a workspace reference column."""
+        for table_name in table_candidates:
+            columns = tables.get(table_name)
+            if columns and any(column in columns for column in required_columns):
+                return table_name, columns
+        raise CommandError(
+            f"Could not find a compatible table among: {', '.join(table_candidates)}"
+        )
+
+    def _lookup_workspace_id(
+        self,
+        cursor,
+        key_table: str,
+        key_columns: set[str],
+        preto_key: str,
+    ) -> Any | None:
+        """Resolve workspace_id from a key table, supporting raw and hashed keys."""
+        workspace_column = next(
+            column for column in self.KEY_WORKSPACE_COLUMN_CANDIDATES if column in key_columns
+        )
+
+        for token_column in self.TOKEN_COLUMN_CANDIDATES:
+            if token_column not in key_columns:
+                continue
+
+            if token_column in {"key", "token", "api_key"}:
+                cursor.execute(
+                    f'SELECT "{workspace_column}" FROM "{key_table}" WHERE "{token_column}" = %s LIMIT 1',
+                    [preto_key],
+                )
+                row = cursor.fetchone()
+                if row:
+                    return row[0]
+
+            if token_column in {"hashed_key", "key_hash"}:
+                cursor.execute(
+                    f"""
+                    SELECT "{workspace_column}"
+                    FROM "{key_table}"
+                    WHERE "{token_column}" = encode(digest(%s, 'sha256'), 'hex')
+                    LIMIT 1
+                    """,
+                    [preto_key],
+                )
+                row = cursor.fetchone()
+                if row:
+                    return row[0]
+
+        return None
+
+    def _lookup_workspace_name(
+        self,
+        cursor,
+        tables: dict[str, set[str]],
+        workspace_id: Any,
+    ) -> str | None:
+        """Resolve a workspace display name when a workspace table is discoverable."""
+        try:
+            workspace_table, columns = self._find_table(
+                tables,
+                self.WORKSPACE_TABLE_CANDIDATES,
+                required_columns=self.WORKSPACE_ID_COLUMN_CANDIDATES,
+            )
+        except CommandError:
+            return None
+
+        id_column = next(
+            column for column in self.WORKSPACE_ID_COLUMN_CANDIDATES if column in columns
+        )
+        name_column = next(
+            (column for column in self.WORKSPACE_NAME_COLUMN_CANDIDATES if column in columns),
+            None,
+        )
+        if not name_column:
+            return None
+
+        cursor.execute(
+            f'SELECT "{name_column}" FROM "{workspace_table}" WHERE "{id_column}" = %s LIMIT 1',
+            [workspace_id],
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        return row[0]

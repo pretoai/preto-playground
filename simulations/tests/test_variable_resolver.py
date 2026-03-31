@@ -156,3 +156,12 @@ class TestSequentialCounters:
 
         # Should start from beginning
         assert resolve_variable("seq1", "sequential", config) == "A"
+
+    def test_sequential_scope_is_isolated(self):
+        """Test sequential counters are isolated by explicit scope."""
+        reset_sequential_counters()
+        config = {"values": ["A", "B", "C"]}
+
+        assert resolve_variable("seq1", "sequential", config, scope="feature-a") == "A"
+        assert resolve_variable("seq1", "sequential", config, scope="feature-a") == "B"
+        assert resolve_variable("seq1", "sequential", config, scope="feature-b") == "A"

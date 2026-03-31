@@ -23,6 +23,11 @@ class Command(BaseCommand):
             type=int,
             help="SimulationRun ID to execute",
         )
+        parser.add_argument(
+            "--yes",
+            action="store_true",
+            help="Skip confirmation prompt",
+        )
 
     def handle(self, *args, **options):
         """Execute the command."""
@@ -51,7 +56,7 @@ class Command(BaseCommand):
         )
 
         # Confirm before running (unless --no-input flag is set)
-        if options.get("verbosity", 1) > 0:
+        if not options["yes"] and options.get("verbosity", 1) > 0:
             confirm = input("Proceed with simulation? [y/N]: ")
             if confirm.lower() != "y":
                 self.stdout.write(self.style.ERROR("Simulation cancelled"))

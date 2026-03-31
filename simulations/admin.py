@@ -1,5 +1,6 @@
 """Django Admin configuration for simulations app."""
 
+import os
 import subprocess
 import sys
 import threading
@@ -213,14 +214,13 @@ class SimulationRunAdmin(ModelAdmin):
             def run_in_background():
                 try:
                     process = subprocess.Popen(
-                        [sys.executable, 'manage.py', 'run_simulation', str(simulation.id)],
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
+                        [sys.executable, "manage.py", "run_simulation", str(simulation.id), "--yes"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                        cwd=os.getcwd(),
                     )
-                    # Auto-answer "y" to the confirmation prompt
-                    process.stdin.write(b'y\n')
-                    process.stdin.flush()
                 except Exception as e:
                     print(f"Error starting simulation {simulation.id}: {e}")
 
@@ -281,14 +281,13 @@ class SimulationRunAdmin(ModelAdmin):
             def run_in_background(sim_id):
                 try:
                     process = subprocess.Popen(
-                        [sys.executable, 'manage.py', 'run_simulation', str(sim_id)],
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
+                        [sys.executable, "manage.py", "run_simulation", str(sim_id), "--yes"],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                        cwd=os.getcwd(),
                     )
-                    # Auto-answer "y" to the confirmation prompt
-                    process.stdin.write(b'y\n')
-                    process.stdin.flush()
                 except Exception as e:
                     print(f"Error starting simulation {sim_id}: {e}")
 
