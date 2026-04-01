@@ -1076,8 +1076,8 @@ Calculation basis (sonnet: $0.003/$0.015 per 1K in/out; haiku: $0.0008/$0.004 pe
 
 ```json
 {
-  "rate_limit_429": {"per_day": 8, "peak_hours_bias": true},
-  "server_error_500": {"per_day": 2}
+  "invalid_model": {"rate": 0.02},
+  "rate_limit_429": {"rate": 0.01}
 }
 ```
 

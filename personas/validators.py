@@ -48,7 +48,7 @@ def validate_error_injection(value: dict[str, Any]) -> None:
     if not value:
         return
 
-    allowed_types = {"invalid_model"}
+    allowed_types = {"invalid_model", "rate_limit_429", "server_error_500", "timeout"}
     for error_type, config in value.items():
         if error_type not in allowed_types:
             raise ValidationError(
