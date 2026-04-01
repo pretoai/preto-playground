@@ -982,6 +982,417 @@ Categories: auto_collision, auto_theft, auto_weather, home_fire, home_water, hom
 
 ---
 
+# PERSONA 4: MAYA — TalentFlow
+
+## Persona Metadata
+
+| Field | Value |
+|---|---|
+| **Name** | Maya — TalentFlow |
+| **Slug** | `maya-talentflow` |
+| **Description** | Head of Engineering at TalentFlow, a B2B ATS SaaS for mid-market companies. Added AI-powered resume screening and the LLM bill tripled with zero visibility into which recruiter workflow is responsible. |
+| **Role** | Head of Engineering |
+| **Company** | TalentFlow |
+| **Industry** | HR Tech / ATS SaaS |
+| **Monthly AI Spend** | $400–450 |
+| **Pain Point** | LLM bill tripled after adding AI resume screening. No visibility into cost per workflow. Resume parsing, matching, and screening all run on sonnet despite being deterministic structured tasks. |
+| **Plan** | Pro |
+| **Prompt Logging** | Enabled |
+| **Daily Requests** | 1800 |
+| **Default Days** | 7 |
+| **Preto API Key** | `${PRETO_KEY_MAYA}` |
+| **Anthropic API Key** | `${ANTHROPIC_API_KEY}` |
+| **OpenAI API Key** | `${OPENAI_API_KEY}` *(N/A — no embeddings for this persona)* |
+
+### One URL Setup
+
+TalentFlow's before/after code change for full per-workflow cost visibility:
+
+**Before (direct Anthropic, zero visibility):**
+```python
+import anthropic
+
+client = anthropic.Anthropic(api_key="sk-ant-...")
+
+# All four workflows call the same client — no way to tell which costs what
+response = client.messages.create(
+    model="claude-sonnet-4-5-20250929",
+    max_tokens=600,
+    messages=[{"role": "user", "content": resume_text}]
+)
+```
+
+**After (one URL change + one header = full cost breakdown by workflow, ~2 minutes):**
+```python
+import anthropic
+
+client = anthropic.Anthropic(
+    api_key="${PRETO_KEY_MAYA}",                            # Preto key replaces Anthropic key
+    base_url="https://proxy.preto.ai/v1/anthropic",        # Only code change needed
+)
+
+# resume-parse workflow — now tracked separately in Preto dashboard
+response = client.messages.create(
+    model="claude-sonnet-4-5-20250929",
+    max_tokens=600,
+    extra_headers={"X-Preto-Feature": "resume-parse"},
+    messages=[{"role": "user", "content": resume_text}]
+)
+
+# resume-match workflow
+response = client.messages.create(
+    model="claude-sonnet-4-5-20250929",
+    max_tokens=200,
+    extra_headers={"X-Preto-Feature": "resume-match"},
+    messages=[{"role": "user", "content": match_prompt}]
+)
+```
+
+Preto now shows $/resume-parse, $/resume-match, $/candidate-screen, $/outreach-gen broken out on the dashboard, and immediately flags that three of four workflows can move to haiku for 73% cost reduction — saving ~$240/month.
+
+### Cost Math
+
+| Scenario | Monthly Cost | Notes |
+|---|---|---|
+| All-sonnet (current) | ~$420/month | 1,800 req/day × 30 days, all claude-sonnet-4-5 |
+| After haiku for parse/match/screen | ~$180/month | Only outreach-gen stays on sonnet |
+| Monthly savings identified | ~$240/month | 57% reduction |
+
+Calculation basis (sonnet: $0.003/$0.015 per 1K in/out; haiku: $0.0008/$0.004 per 1K in/out):
+- resume-parse (40%, ~800 in / 600 out): sonnet $0.0114/req → haiku $0.0028/req
+- resume-match (25%, ~500 in / 200 out): sonnet $0.0045/req → haiku $0.0012/req
+- candidate-screen (20%, ~600 in / 400 out): sonnet $0.0090/req → haiku $0.0022/req
+- outreach-gen (15%, ~450 in / 350 out): sonnet $0.0087/req — justified, stays on sonnet
+
+### User ID Pool
+
+`["recruiter_001", "recruiter_002", "recruiter_003", "recruiter_004", "recruiter_005", "recruiter_006", "recruiter_007", "recruiter_008"]`
+
+### Environment Distribution
+
+`{"production": 85, "staging": 10, "development": 5}`
+
+### Error Injection
+
+```json
+{
+  "rate_limit_429": {"per_day": 8, "peak_hours_bias": true},
+  "server_error_500": {"per_day": 2}
+}
+```
+
+### Expected Recommendations
+
+```json
+[
+  {"type": "model_downgrade", "trigger": "claude-sonnet for resume-parse, resume-match, candidate-screen with total_tokens < 1500", "min_savings_monthly": 200},
+  {"type": "duplicate_caching", "trigger": "outreach-gen 25% repeated outreach templates for same role", "min_savings_monthly": 30},
+  {"type": "prompt_optimization", "trigger": "resume-parse system prompt > 500 tokens with full JSON schema and examples", "min_savings_monthly": 15}
+]
+```
+
+---
+
+### Feature 1: Resume Parsing
+
+| Field | Value |
+|---|---|
+| **Name** | Resume Parsing |
+| **Tag** | `resume-parse` |
+| **Provider** | `anthropic` |
+| **Endpoint** | `/messages` |
+| **Model** | `claude-sonnet-4-5-20250929` |
+| **Weight** | 40% |
+| **Streaming** | No |
+| **Temperature** | 0.0 |
+| **Max Tokens** | 600 |
+| **Duplicate Enabled** | No |
+| **Duplicate Rate** | 0 |
+
+**Anti-Patterns:**
+```json
+[
+  "Using claude-sonnet for deterministic structured JSON extraction — haiku handles this equally well at 73% lower cost",
+  "System prompt includes full output JSON schema with field descriptions, rules, and an inline example (550+ tokens — bloated, triggers prompt_optimization)",
+  "Total tokens < 1200 on every request — classic model downgrade candidate"
+]
+```
+
+**System Prompt:**
+```
+You are a resume parser. Extract structured data from the resume text below and return ONLY a valid JSON object. Do not include any explanation, preamble, or markdown — output raw JSON only.
+
+Required output schema:
+{
+  "full_name": "string — candidate's full name as written",
+  "email": "string — email address or null if not found",
+  "phone": "string — phone number or null if not found",
+  "location": "string — city/state/country or null",
+  "current_title": "string — most recent job title",
+  "years_experience": "integer — total years of professional experience",
+  "summary": "string — 1-2 sentence professional summary if present, else null",
+  "skills": ["array of strings — technical skills, tools, languages"],
+  "education": [
+    {
+      "degree": "string",
+      "field": "string",
+      "institution": "string",
+      "year": "integer or null"
+    }
+  ],
+  "experience": [
+    {
+      "title": "string",
+      "company": "string",
+      "start_year": "integer",
+      "end_year": "integer or null — null means current role",
+      "highlights": ["array of strings — 2-3 bullet points max"]
+    }
+  ]
+}
+
+Rules:
+- Return null for any field not present in the resume
+- Do not infer or fabricate data not explicitly stated
+- skills array should contain only explicitly mentioned technologies
+- experience entries should be ordered most-recent first
+- If multiple phone or email addresses appear, use the first one listed
+
+Example of correct output format:
+{"full_name": "Jane Smith", "email": "jane@example.com", "phone": "555-0100", "location": "San Francisco, CA", "current_title": "Senior Software Engineer", "years_experience": 7, "summary": null, "skills": ["Python", "Go", "PostgreSQL", "Kubernetes"], "education": [{"degree": "B.S.", "field": "Computer Science", "institution": "UC Berkeley", "year": 2017}], "experience": [{"title": "Senior Software Engineer", "company": "Acme Corp", "start_year": 2021, "end_year": null, "highlights": ["Led migration to microservices", "Reduced API latency by 40%"]}]}
+```
+
+**Prompt Templates:**
+
+| # | Content | Is Duplicate Pool |
+|---|---|---|
+| 1 | `Parse this resume:\n\nCandidate: {{candidate_name}}\nYears of experience: {{years_experience}}\nTarget role: {{job_title}}\n\n--- RESUME TEXT ---\n{{candidate_summary}}\n\nTechnical Skills: {{skills}}\nEducation: B.S. Computer Science, {{company_name}} University, 2018\nMost Recent Role: {{role_level}} {{job_title}} at {{company_name}} (2021-present)\nKey achievements: Improved system reliability to 99.9% uptime. Reduced infrastructure costs by 30%. Mentored team of 4 engineers.` | No |
+| 2 | `Extract structured data from the following resume. Return JSON only.\n\nApplicant: {{candidate_name}}\n\n--- BEGIN RESUME ---\nPROFESSIONAL SUMMARY\n{{candidate_summary}}\n\nCORE COMPETENCIES\n{{skills}}\n\nEXPERIENCE\n{{role_level}} {{job_title}} at {{company_name}} ({{years_experience}} years in field)\nResponsibilities: Architected scalable backend services. Led quarterly planning. Collaborated cross-functionally with product and design teams.\n\nEDUCATION\nM.S. Software Engineering, Stanford University, 2019\n--- END RESUME ---` | No |
+| 3 | `Resume parsing request for ATS ingestion.\n\nSubmitted for position: {{job_title}} ({{role_level}} level)\nCandidate ID: RES-{{years_experience}}01\n\nRESUME:\nName: {{candidate_name}}\nLocation: Austin, TX\n\nSUMMARY\n{{candidate_summary}}\n\nSKILLS\n{{skills}}\n\nWORK HISTORY\n- {{role_level}} {{job_title}}, {{company_name}} (3 years)\n  Delivered platform serving 50K daily active users. Owned on-call rotation, reduced P1 incidents by 60%.\n- Software Engineer II, PreviousCo ({{years_experience}} total years exp)` | No |
+| 4 | `ATS RESUME PARSE\nJob Req: {{job_title}} ({{role_level}})\nCompany: {{company_name}}\n\nRESUME:\n{{candidate_name}} is a {{years_experience}}-year technology professional specializing in {{skills}}.\n{{candidate_summary}}\nSeeking {{role_level}} {{job_title}} opportunities.` | No |
+
+**Variables:**
+
+| Name | Type | Config |
+|---|---|---|
+| `candidate_name` | `faker` | `{"method": "name"}` |
+| `years_experience` | `random_int` | `{"min": 2, "max": 15}` |
+| `job_title` | `random_choice` | `{"values": ["Software Engineer", "Senior Software Engineer", "Product Manager", "Data Engineer", "DevOps Engineer", "Engineering Manager", "Backend Engineer", "Full Stack Engineer", "Platform Engineer", "Staff Engineer"]}` |
+| `company_name` | `random_choice` | `{"values": ["Stripe", "Notion", "Figma", "Rippling", "Linear", "Vercel", "PlanetScale", "Retool", "Airtable", "Loom", "Lattice", "Greenhouse"]}` |
+| `role_level` | `random_choice` | `{"values": ["Junior", "Mid-level", "Senior", "Lead", "Principal", "Staff"]}` |
+| `skills` | `random_choice` | `{"values": ["Python, FastAPI, PostgreSQL, Redis, Docker, Kubernetes", "TypeScript, React, Node.js, GraphQL, AWS, Terraform", "Go, gRPC, Kafka, Elasticsearch, Prometheus, Grafana", "Java, Spring Boot, MySQL, RabbitMQ, Jenkins, Datadog", "Python, dbt, Airflow, Snowflake, Spark, Looker"]}` |
+| `candidate_summary` | `random_choice` | `{"values": ["Results-driven software engineer with 8 years building high-availability distributed systems. Deep expertise in API design, database optimization, and cloud infrastructure. Led 3 engineering teams to successful product launches generating $10M+ ARR.", "Product-minded backend engineer passionate about developer experience. Built and scaled microservices handling 100M+ monthly requests. Strong communicator who bridges technical complexity and business goals.", "Data engineer specializing in real-time analytics pipelines. Designed ETL frameworks processing 5TB daily. Experienced with both structured and unstructured data at scale across cloud and on-prem environments.", "Full-stack engineer with a track record of shipping impactful products end-to-end. Comfortable owning the entire stack from database schema to React UI. Strong advocate for testing, documentation, and operational excellence."]}` |
+
+---
+
+### Feature 2: Resume-Job Match
+
+| Field | Value |
+|---|---|
+| **Name** | Resume-Job Match |
+| **Tag** | `resume-match` |
+| **Provider** | `anthropic` |
+| **Endpoint** | `/messages` |
+| **Model** | `claude-sonnet-4-5-20250929` |
+| **Weight** | 25% |
+| **Streaming** | No |
+| **Temperature** | 0.2 |
+| **Max Tokens** | 200 |
+| **Duplicate Enabled** | No |
+| **Duplicate Rate** | 0 |
+
+**Anti-Patterns:**
+```json
+[
+  "Using claude-sonnet for bulk candidate scoring — produces less than 400 total tokens, haiku handles this equally well",
+  "Running sonnet at scale for a structured scoring task (0-100 + one line) is 73% overspend on this feature"
+]
+```
+
+**System Prompt:**
+```
+You are a recruiter assistant. Score how well a candidate matches a job description on a scale of 0 to 100, where 100 is a perfect match.
+
+Return ONLY a JSON object in this exact format:
+{"score": <integer 0-100>, "reason": "<one sentence explaining the top factor driving the score>"}
+
+Scoring criteria:
+- 90-100: Candidate exceeds all requirements, has directly relevant experience
+- 70-89: Strong match, meets most requirements, minor gaps
+- 50-69: Partial match, relevant background but notable gaps
+- 30-49: Weak match, some transferable skills but significant gaps
+- 0-29: Poor fit, missing core requirements
+
+Be objective and consistent. Do not inflate scores.
+```
+
+**Prompt Templates:**
+
+| # | Content | Is Duplicate Pool |
+|---|---|---|
+| 1 | `Score this candidate against the job requirements.\n\nJOB: {{job_title}} ({{role_level}}) at {{company_name}}\nREQUIREMENTS: {{job_description_snippet}}\n\nCANDIDATE: {{candidate_name}}, {{years_experience}} years experience\nSKILLS: {{skills}}\nSUMMARY: {{candidate_summary}}` | No |
+| 2 | `Match score request:\n\nPosition: {{role_level}} {{job_title}}\nCompany: {{company_name}}\nJob requirements: {{job_description_snippet}}\n\nApplicant profile:\nName: {{candidate_name}}\nExperience: {{years_experience}} years\nTechnical stack: {{skills}}\nBackground: {{candidate_summary}}` | No |
+| 3 | `Candidate-to-job fit analysis:\n\nOPEN ROLE: {{job_title}} — {{role_level}} level\n{{company_name}} is hiring for: {{job_description_snippet}}\n\nCANDIDATE PROFILE:\n{{candidate_name}} — {{years_experience}} yrs exp — Skills: {{skills}}` | No |
+| 4 | `Bulk screening — score candidate:\nJob: {{job_title}} at {{company_name}} ({{role_level}})\nJD: {{job_description_snippet}}\nCandidate: {{candidate_name}}, {{years_experience}}yr, {{skills}}` | No |
+| 5 | `ATS match score for {{candidate_name}}:\nApplied to: {{role_level}} {{job_title}} at {{company_name}}\nJob description: {{job_description_snippet}}\nCandidate summary: {{candidate_summary}}\nSkill set: {{skills}}\nYears exp: {{years_experience}}` | No |
+
+**Variables:**
+
+| Name | Type | Config |
+|---|---|---|
+| `candidate_name` | `faker` | `{"method": "name"}` |
+| `years_experience` | `random_int` | `{"min": 2, "max": 15}` |
+| `job_title` | `random_choice` | `{"values": ["Software Engineer", "Senior Software Engineer", "Product Manager", "Data Engineer", "DevOps Engineer", "Engineering Manager", "Backend Engineer", "Full Stack Engineer", "Platform Engineer", "Staff Engineer"]}` |
+| `company_name` | `random_choice` | `{"values": ["Stripe", "Notion", "Figma", "Rippling", "Linear", "Vercel", "PlanetScale", "Retool", "Airtable", "Loom", "Lattice", "Greenhouse"]}` |
+| `role_level` | `random_choice` | `{"values": ["Junior", "Mid-level", "Senior", "Lead", "Principal", "Staff"]}` |
+| `skills` | `random_choice` | `{"values": ["Python, FastAPI, PostgreSQL, Redis, Docker, Kubernetes", "TypeScript, React, Node.js, GraphQL, AWS, Terraform", "Go, gRPC, Kafka, Elasticsearch, Prometheus, Grafana", "Java, Spring Boot, MySQL, RabbitMQ, Jenkins, Datadog", "Python, dbt, Airflow, Snowflake, Spark, Looker"]}` |
+| `candidate_summary` | `random_choice` | `{"values": ["Results-driven software engineer with 8 years building high-availability distributed systems. Deep expertise in API design, database optimization, and cloud infrastructure. Led 3 engineering teams to successful product launches generating $10M+ ARR.", "Product-minded backend engineer passionate about developer experience. Built and scaled microservices handling 100M+ monthly requests. Strong communicator who bridges technical complexity and business goals.", "Data engineer specializing in real-time analytics pipelines. Designed ETL frameworks processing 5TB daily. Experienced with both structured and unstructured data at scale across cloud and on-prem environments.", "Full-stack engineer with a track record of shipping impactful products end-to-end. Comfortable owning the entire stack from database schema to React UI. Strong advocate for testing, documentation, and operational excellence."]}` |
+| `job_description_snippet` | `random_choice` | `{"values": ["5+ years backend engineering, strong Python or Go, experience with distributed systems and microservices, PostgreSQL required, Kubernetes preferred, ability to own features end-to-end from design through production support.", "3+ years product management, technical background required, experience writing PRDs and working with engineering in an agile environment, data-driven mindset, strong stakeholder communication across product and design.", "4+ years data engineering, proficient in dbt and Airflow, experience building ELT pipelines at scale, Snowflake or BigQuery, comfortable with both batch and streaming workloads, strong SQL fundamentals.", "6+ years software engineering with 2+ years in a tech lead or staff role, proven ability to drive technical roadmaps, experience with system design and cross-team collaboration, strong mentorship track record."]}` |
+
+---
+
+### Feature 3: Candidate Screening
+
+| Field | Value |
+|---|---|
+| **Name** | Candidate Screening |
+| **Tag** | `candidate-screen` |
+| **Provider** | `anthropic` |
+| **Endpoint** | `/messages` |
+| **Model** | `claude-sonnet-4-5-20250929` |
+| **Weight** | 20% |
+| **Streaming** | No |
+| **Temperature** | 0.6 |
+| **Max Tokens** | 400 |
+| **Duplicate Enabled** | No |
+| **Duplicate Rate** | 0 |
+
+**Anti-Patterns:**
+```json
+[
+  "Using claude-sonnet for repetitive template-based phone screen question generation — haiku handles this equally well",
+  "Structured Q&A generation from resume and JD inputs is a deterministic pattern requiring no creative reasoning"
+]
+```
+
+**System Prompt:**
+```
+You are a recruiting coordinator. Generate exactly 5 phone screen questions for the candidate based on their resume and the job description.
+
+Format your response as a numbered list:
+1. [question]
+2. [question]
+3. [question]
+4. [question]
+5. [question]
+
+Guidelines:
+- Questions 1-2 should assess technical depth relevant to the role's core requirements
+- Question 3 should probe a specific past accomplishment or challenge
+- Question 4 should assess team collaboration or cross-functional experience
+- Question 5 should be situational or behavioral (Tell me about a time...)
+- Keep questions open-ended, avoid yes/no answers
+- Tailor specifically to this candidate's background and this role
+```
+
+**Prompt Templates:**
+
+| # | Content | Is Duplicate Pool |
+|---|---|---|
+| 1 | `Generate phone screen questions for this candidate.\n\nROLE: {{role_level}} {{job_title}} at {{company_name}}\nJOB REQUIREMENTS: {{job_description_snippet}}\n\nCANDIDATE: {{candidate_name}}\nExperience: {{years_experience}} years\nBackground: {{candidate_summary}}\nTech stack: {{skills}}` | No |
+| 2 | `Phone screen prep — 5 questions needed.\n\nPosition: {{job_title}} ({{role_level}})\nCompany: {{company_name}}\nJD summary: {{job_description_snippet}}\n\nCandidate profile:\n{{candidate_name}} — {{years_experience}} yrs exp\nSkills: {{skills}}\nSummary: {{candidate_summary}}` | No |
+| 3 | `Recruiter screen questions for {{candidate_name}}.\nApplied role: {{role_level}} {{job_title}} at {{company_name}}\nCandidate background: {{candidate_summary}}\nKey skills: {{skills}}\nYears in field: {{years_experience}}\nRole requirements: {{job_description_snippet}}` | No |
+
+**Variables:**
+
+| Name | Type | Config |
+|---|---|---|
+| `candidate_name` | `faker` | `{"method": "name"}` |
+| `years_experience` | `random_int` | `{"min": 2, "max": 15}` |
+| `job_title` | `random_choice` | `{"values": ["Software Engineer", "Senior Software Engineer", "Product Manager", "Data Engineer", "DevOps Engineer", "Engineering Manager", "Backend Engineer", "Full Stack Engineer", "Platform Engineer", "Staff Engineer"]}` |
+| `company_name` | `random_choice` | `{"values": ["Stripe", "Notion", "Figma", "Rippling", "Linear", "Vercel", "PlanetScale", "Retool", "Airtable", "Loom", "Lattice", "Greenhouse"]}` |
+| `role_level` | `random_choice` | `{"values": ["Junior", "Mid-level", "Senior", "Lead", "Principal", "Staff"]}` |
+| `skills` | `random_choice` | `{"values": ["Python, FastAPI, PostgreSQL, Redis, Docker, Kubernetes", "TypeScript, React, Node.js, GraphQL, AWS, Terraform", "Go, gRPC, Kafka, Elasticsearch, Prometheus, Grafana", "Java, Spring Boot, MySQL, RabbitMQ, Jenkins, Datadog", "Python, dbt, Airflow, Snowflake, Spark, Looker"]}` |
+| `candidate_summary` | `random_choice` | `{"values": ["Results-driven software engineer with 8 years building high-availability distributed systems. Deep expertise in API design, database optimization, and cloud infrastructure. Led 3 engineering teams to successful product launches generating $10M+ ARR.", "Product-minded backend engineer passionate about developer experience. Built and scaled microservices handling 100M+ monthly requests. Strong communicator who bridges technical complexity and business goals.", "Data engineer specializing in real-time analytics pipelines. Designed ETL frameworks processing 5TB daily. Experienced with both structured and unstructured data at scale across cloud and on-prem environments.", "Full-stack engineer with a track record of shipping impactful products end-to-end. Comfortable owning the entire stack from database schema to React UI. Strong advocate for testing, documentation, and operational excellence."]}` |
+| `job_description_snippet` | `random_choice` | `{"values": ["5+ years backend engineering, strong Python or Go, experience with distributed systems and microservices, PostgreSQL required, Kubernetes preferred, ability to own features end-to-end from design through production support.", "3+ years product management, technical background required, experience writing PRDs and working with engineering in an agile environment, data-driven mindset, strong stakeholder communication across product and design.", "4+ years data engineering, proficient in dbt and Airflow, experience building ELT pipelines at scale, Snowflake or BigQuery, comfortable with both batch and streaming workloads, strong SQL fundamentals.", "6+ years software engineering with 2+ years in a tech lead or staff role, proven ability to drive technical roadmaps, experience with system design and cross-team collaboration, strong mentorship track record."]}` |
+
+---
+
+### Feature 4: Outreach Generation
+
+| Field | Value |
+|---|---|
+| **Name** | Outreach Generation |
+| **Tag** | `outreach-gen` |
+| **Provider** | `anthropic` |
+| **Endpoint** | `/messages` |
+| **Model** | `claude-sonnet-4-5-20250929` |
+| **Weight** | 15% |
+| **Streaming** | No |
+| **Temperature** | 0.8 |
+| **Max Tokens** | 350 |
+| **Duplicate Enabled** | Yes |
+| **Duplicate Rate** | 25% |
+
+**Anti-Patterns:**
+```json
+[
+  "25% of outreach emails use the same role template across multiple candidates — duplicate content that could be cached",
+  "Recruiters regenerating outreach for the same open role repeatedly rather than caching and personalizing a base template"
+]
+```
+
+**System Prompt:**
+```
+You are a senior technical recruiter writing personalized outreach emails to software engineering candidates. Write a concise, genuine cold outreach email that:
+
+- Opens with a specific personalized hook referencing something from their background
+- States the role and company clearly in one sentence
+- Explains 1-2 concrete reasons why this candidate fits THIS role specifically
+- Includes a low-friction call to action (30-min call, not a formal application)
+- Reads naturally — not like a template
+
+Keep it under 150 words. Output the email body only, no subject line.
+```
+
+**Prompt Templates:**
+
+| # | Content | Is Duplicate Pool |
+|---|---|---|
+| 1 | `Write outreach to {{candidate_name}} for {{role_level}} {{job_title}} at {{company_name}}.\nCandidate background: {{candidate_summary}}\nTheir skills: {{skills}}\nJob we are hiring for: {{job_description_snippet}}\nMatch reason: {{match_reason}}` | No |
+| 2 | `Recruiter outreach email needed.\nCandidate: {{candidate_name}}\nRole: {{role_level}} {{job_title}} at {{company_name}}\nWhy they fit: {{match_reason}}\nCandidate profile: {{candidate_summary}}\nTech background: {{skills}}` | No |
+| 3 | `Ideal candidate outreach for {{job_title}} role at {{company_name}}. This is our target profile for this position.` | **Yes** |
+| 4 | `Senior {{job_title}} outreach template for {{company_name}}. Ideal candidate has {{years_experience}}+ years and strong {{skills}} background.` | **Yes** |
+
+**Variables:**
+
+| Name | Type | Config |
+|---|---|---|
+| `candidate_name` | `faker` | `{"method": "name"}` |
+| `years_experience` | `random_int` | `{"min": 2, "max": 15}` |
+| `job_title` | `random_choice` | `{"values": ["Software Engineer", "Senior Software Engineer", "Product Manager", "Data Engineer", "DevOps Engineer", "Engineering Manager", "Backend Engineer", "Full Stack Engineer", "Platform Engineer", "Staff Engineer"]}` |
+| `company_name` | `random_choice` | `{"values": ["Stripe", "Notion", "Figma", "Rippling", "Linear", "Vercel", "PlanetScale", "Retool", "Airtable", "Loom", "Lattice", "Greenhouse"]}` |
+| `role_level` | `random_choice` | `{"values": ["Junior", "Mid-level", "Senior", "Lead", "Principal", "Staff"]}` |
+| `skills` | `random_choice` | `{"values": ["Python, FastAPI, PostgreSQL, Redis, Docker, Kubernetes", "TypeScript, React, Node.js, GraphQL, AWS, Terraform", "Go, gRPC, Kafka, Elasticsearch, Prometheus, Grafana", "Java, Spring Boot, MySQL, RabbitMQ, Jenkins, Datadog", "Python, dbt, Airflow, Snowflake, Spark, Looker"]}` |
+| `candidate_summary` | `random_choice` | `{"values": ["Results-driven software engineer with 8 years building high-availability distributed systems. Deep expertise in API design, database optimization, and cloud infrastructure. Led 3 engineering teams to successful product launches generating $10M+ ARR.", "Product-minded backend engineer passionate about developer experience. Built and scaled microservices handling 100M+ monthly requests. Strong communicator who bridges technical complexity and business goals.", "Data engineer specializing in real-time analytics pipelines. Designed ETL frameworks processing 5TB daily. Experienced with both structured and unstructured data at scale across cloud and on-prem environments.", "Full-stack engineer with a track record of shipping impactful products end-to-end. Comfortable owning the entire stack from database schema to React UI. Strong advocate for testing, documentation, and operational excellence."]}` |
+| `job_description_snippet` | `random_choice` | `{"values": ["5+ years backend engineering, strong Python or Go, experience with distributed systems and microservices, PostgreSQL required, Kubernetes preferred, ability to own features end-to-end from design through production support.", "3+ years product management, technical background required, experience writing PRDs and working with engineering in an agile environment, data-driven mindset, strong stakeholder communication across product and design.", "4+ years data engineering, proficient in dbt and Airflow, experience building ELT pipelines at scale, Snowflake or BigQuery, comfortable with both batch and streaming workloads, strong SQL fundamentals.", "6+ years software engineering with 2+ years in a tech lead or staff role, proven ability to drive technical roadmaps, experience with system design and cross-team collaboration, strong mentorship track record."]}` |
+| `match_reason` | `random_choice` | `{"values": ["Their distributed systems experience maps directly to the scale challenges this role owns", "Prior work building data pipelines at scale is exactly what we need for this platform migration", "Engineering management background combined with hands-on coding aligns with our player-coach model", "Track record shipping full-stack features end-to-end mirrors how this team operates", "Deep Kubernetes and infrastructure experience fills the exact gap on our platform team"]}` |
+
+---
+
+## Maya Feature Summary
+
+| # | Feature | Tag | Provider | Model | Weight | Recommendations Triggered |
+|---|---|---|---|---|---|---|
+| 1 | Resume Parsing | `resume-parse` | Anthropic | claude-sonnet-4-5 | 40% | Model downgrade, Prompt optimization |
+| 2 | Resume-Job Match | `resume-match` | Anthropic | claude-sonnet-4-5 | 25% | Model downgrade (<520 tok total) |
+| 3 | Candidate Screening | `candidate-screen` | Anthropic | claude-sonnet-4-5 | 20% | Model downgrade (~730 tok total) |
+| 4 | Outreach Generation | `outreach-gen` | Anthropic | claude-sonnet-4-5 | 15% | Duplicate caching (25% repeated role templates) |
+
+**Haiku savings opportunity: 85% of traffic (features 1-3) runs sonnet for deterministic/structured tasks — $240/month identified**
+
+---
+
 # CROSS-PERSONA SUMMARY
 
 ## Traffic & Cost Overview
@@ -991,6 +1402,7 @@ Categories: auto_collision, auto_theft, auto_weather, home_fire, home_water, hom
 | Sam — ChatBuddy | 350 | 2,450 | ~$12–25 | 4 of 5 |
 | Alex — CodeReview | 4,000 | 28,000 | ~$100–200 | 5 of 5 |
 | Jordan — InsureBot | 20,000 | 140,000 | ~$600–1,200 | 5 of 5 + rate limit |
+| Maya — TalentFlow | 1,800 | 12,600 | ~$35–50 | 3 of 5 |
 
 > **Note:** Anthropic is significantly cheaper than OpenAI for equivalent models. Claude Sonnet ($0.003/1K input) vs GPT-4 ($0.03/1K input) = **10x cheaper**. Adjust expected recommendation savings accordingly.
 
@@ -1013,13 +1425,14 @@ Categories: auto_collision, auto_theft, auto_weather, home_fire, home_water, hom
 | Sam | ChatBuddy Playground | Free | `PRETO_KEY_SAM` |
 | Alex | CodeReview Playground | Pro | `PRETO_KEY_ALEX` |
 | Jordan | InsureBot Playground | Business | `PRETO_KEY_JORDAN` |
+| Maya | TalentFlow Playground | Pro | `PRETO_KEY_MAYA` |
 
 ## Recommendation Rule Coverage
 
-| Rule | Sam | Alex | Jordan |
-|---|---|---|---|
-| 1. Model Downgrade | ✅ (95% claude-sonnet, <500 tok) | ✅ (commit-classify, pr-summary) | ✅ (claims-classify, policy-qa, email-draft) |
-| 2. Duplicate Caching | ✅ (customer-chat 30%) | ✅ (commit-classify 25%) | ✅ (policy-qa 35%, claims-classify 30%) |
-| 3. Cheaper Embeddings | ✅ (product-search) | ✅ (code-search) | ❌ (no embedding features) |
-| 4. Prompt Optimization | ✅ (customer-chat bloated system) | ✅ (pr-review bloated style guide) | ✅ (claims-triage full policy manual) |
-| 5. Rate Limit Waste | ⚠️ (may trigger naturally) | ✅ (4K req/day burst) | ✅ (20K req/day + 50 injected 429s) |
+| Rule | Sam | Alex | Jordan | Maya |
+|---|---|---|---|---|
+| 1. Model Downgrade | ✅ (95% claude-sonnet, <500 tok) | ✅ (commit-classify, pr-summary) | ✅ (claims-classify, policy-qa, email-draft) | ✅ (resume-parse, resume-match, candidate-screen all <1500 tok) |
+| 2. Duplicate Caching | ✅ (customer-chat 30%) | ✅ (commit-classify 25%) | ✅ (policy-qa 35%, claims-classify 30%) | ✅ (outreach-gen 25% repeated role templates) |
+| 3. Cheaper Embeddings | ✅ (product-search) | ✅ (code-search) | ❌ (no embedding features) | ❌ (no embedding features) |
+| 4. Prompt Optimization | ✅ (customer-chat bloated system) | ✅ (pr-review bloated style guide) | ✅ (claims-triage full policy manual) | ✅ (resume-parse system prompt 550+ tokens) |
+| 5. Rate Limit Waste | ⚠️ (may trigger naturally) | ✅ (4K req/day burst) | ✅ (20K req/day + 50 injected 429s) | ⚠️ (may trigger naturally) |
