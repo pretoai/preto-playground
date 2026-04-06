@@ -29,6 +29,7 @@ from simulations.engine.request_builder import (
     build_anthropic_messages_request,
     build_deepgram_tts_request,
     build_elevenlabs_tts_request,
+    build_gemini_request,
     build_nvidia_request,
     build_openai_chat_request,
     build_openai_embeddings_request,
@@ -653,6 +654,24 @@ class SimulationRunner:
                 request_config=request_config,
                 extra_headers=extra_headers,
             )
+        elif feature.provider == "gemini":
+            if feature.system_prompt:
+                messages.insert(0, {"role": "system", "content": feature.system_prompt})
+            return build_gemini_request(
+                feature_tag=feature.tag,
+                model=model,
+                messages=messages,
+                preto_api_key=preto_key,
+                gemini_api_key=openai_key,  # stored in persona.openai_api_key field
+                user_id=user_id,
+                environment=environment,
+                streaming=feature.streaming,
+                temperature=feature.temperature,
+                max_tokens=feature.max_tokens,
+                request_config=request_config,
+                extra_headers=extra_headers,
+            )
+
         elif feature.provider == "elevenlabs":
             elevenlabs_key = openai_key
             if request_config and isinstance(request_config.get("api_key_env"), str):

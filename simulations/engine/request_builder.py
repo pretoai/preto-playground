@@ -264,6 +264,73 @@ def build_nvidia_request(
     }
 
 
+def build_gemini_request(
+    feature_tag: str,
+    model: str,
+    messages: list[dict[str, str]],
+    preto_api_key: str,
+    gemini_api_key: str,
+    user_id: str,
+    environment: str,
+    streaming: bool = False,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    request_config: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Build a Google Gemini /chat/completions request (OpenAI-compatible path).
+
+    Routes through the preto-proxy at /v1/gemini/chat/completions, which
+    forwards to Google's OpenAI-compatible endpoint. Body schema is
+    OpenAI-compatible (messages[].role + content).
+
+    Args:
+        feature_tag: Feature tag for X-Preto-Feature header
+        model: Gemini model name (e.g., 'gemini-2.5-flash', 'gemini-2.5-pro')
+        messages: List of message dicts with 'role' and 'content'
+        preto_api_key: Preto API key for X-Preto-Key header
+        gemini_api_key: Google Gemini API key for Authorization header
+        user_id: User ID for X-Preto-User-Id header
+        environment: Environment for X-Preto-Environment header
+        streaming: Whether to enable streaming
+        temperature: Optional temperature (0.0-2.0)
+        max_tokens: Optional max output tokens
+
+    Returns:
+        Request dictionary with 'url', 'headers', and 'body'
+    """
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+    }
+
+    if streaming:
+        body["stream"] = True
+    if temperature is not None:
+        body["temperature"] = temperature
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
+    if request_config:
+        body.update(request_config)
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {gemini_api_key}",
+        "X-Preto-Key": preto_api_key,
+        "X-Preto-Feature": feature_tag,
+        "X-Preto-User-Id": user_id,
+        "X-Preto-Environment": environment,
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+
+    return {
+        "url": "/v1/gemini/chat/completions",
+        "headers": headers,
+        "body": body,
+    }
+
+
 def build_openai_tts_request(
     feature_tag: str,
     model: str,

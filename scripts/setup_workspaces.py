@@ -102,6 +102,13 @@ PERSONAS = [
         "env_var": "PRETO_KEY_MAYA",
         "guardrails": None,
     },
+    {
+        "name": "QuerySafe",
+        "email": "querysafe-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_QUERYSAFE",
+        "guardrails": None,
+    },
 ]
 
 
@@ -242,7 +249,7 @@ def main():
     print("Preto Playground - Workspace Setup")
     print(f"{'=' * 60}")
     print(f"\npreto-api URL: {base_url}")
-    print("Creating test workspaces for Sam, Alex, Jordan, Guarda, Kai, Coda, Sela, Zara, Rex, and Maya...\n")
+    print("Creating test workspaces for Sam, Alex, Jordan, Guarda, Kai, Coda, Sela, Zara, Rex, Maya, and QuerySafe...\n")
 
     # Check if preto-api is running (try /health or just check connectivity)
     try:

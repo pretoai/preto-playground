@@ -154,6 +154,7 @@ class Feature(models.Model):
         ("openai", "OpenAI"),
         ("anthropic", "Anthropic"),
         ("nvidia", "NVIDIA NIM"),
+        ("gemini", "Google Gemini"),
         ("elevenlabs", "ElevenLabs"),
         ("deepgram", "Deepgram"),
     ]
