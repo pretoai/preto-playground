@@ -116,6 +116,13 @@ PERSONAS = [
         "env_var": "PRETO_KEY_HIRINGCUBE",
         "guardrails": None,
     },
+    {
+        "name": "HiringCube-Akash",
+        "email": "Akash.verma@huntingcube.com",
+        "password": "HiringCube2026!",
+        "env_var": "PRETO_KEY_HIRINGCUBE_AKASH",
+        "guardrails": None,
+    },
 ]
 
 
@@ -249,14 +256,30 @@ def setup_workspace(
 
 def main():
     """Main entry point."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Setup preto-playground workspaces")
+    parser.add_argument("--only", metavar="NAME", help="Only create workspace for this persona name (case-insensitive)")
+    args = parser.parse_args()
+
     # Get preto-api URL from environment or use default
     base_url = os.environ.get("PRETO_API_URL", "http://localhost:8000")
+
+    # Filter personas if --only is specified
+    personas_to_run = PERSONAS
+    if args.only:
+        personas_to_run = [p for p in PERSONAS if p["name"].lower() == args.only.lower()]
+        if not personas_to_run:
+            available = ", ".join(p["name"] for p in PERSONAS)
+            print(f"❌ No persona named '{args.only}'. Available: {available}")
+            sys.exit(1)
 
     print(f"\n{'=' * 60}")
     print("Preto Playground - Workspace Setup")
     print(f"{'=' * 60}")
     print(f"\npreto-api URL: {base_url}")
-    print("Creating test workspaces for Sam, Alex, Jordan, Guarda, Kai, Coda, Sela, Zara, Rex, Maya, QuerySafe, and HiringCube...\n")
+    names = ", ".join(p["name"] for p in personas_to_run)
+    print(f"Creating workspaces for: {names}\n")
 
     # Check if preto-api is running (try /health or just check connectivity)
     try:
@@ -276,7 +299,7 @@ def main():
 
     # Setup each workspace
     results = []
-    for persona in PERSONAS:
+    for persona in personas_to_run:
         try:
             result = setup_workspace(
                 base_url=base_url,
