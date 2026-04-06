@@ -80,6 +80,20 @@ class SimulationRunAdmin(ModelAdmin):
             },
         ),
         (
+            "PII Masking Results (Read-Only)",
+            {
+                "fields": ["pii_results"],
+                "classes": ["collapse"],
+            },
+        ),
+        (
+            "Trace Results (Read-Only)",
+            {
+                "fields": ["trace_results"],
+                "classes": ["collapse"],
+            },
+        ),
+        (
             "Timing (Read-Only)",
             {
                 "fields": [
@@ -101,6 +115,8 @@ class SimulationRunAdmin(ModelAdmin):
         "recommendation_results",
         "error_log",
         "guardrail_results",
+        "pii_results",
+        "trace_results",
         "started_at",
         "completed_at",
         "created_at",

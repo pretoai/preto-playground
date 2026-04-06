@@ -162,6 +162,17 @@ def validate_variable_config(variable_type: str, config: dict[str, Any]) -> None
         # UUID has no required config
         pass
 
+    elif variable_type == "pattern":
+        if "pattern" not in config:
+            raise ValidationError("pattern requires 'pattern' in config")
+        if not isinstance(config["pattern"], str):
+            raise ValidationError("'pattern' must be a string")
+
+    elif variable_type == "fake_indian_name":
+        # Optional subtype: full | first | last
+        if "subtype" in config and config["subtype"] not in ("full", "first", "last"):
+            raise ValidationError("'subtype' must be 'full', 'first', or 'last'")
+
     else:
         allowed_types = [
             "random_choice",
@@ -171,6 +182,8 @@ def validate_variable_config(variable_type: str, config: dict[str, Any]) -> None
             "uuid",
             "timestamp",
             "faker",
+            "pattern",
+            "fake_indian_name",
         ]
         raise ValidationError(
             f"Unknown variable type '{variable_type}'. "

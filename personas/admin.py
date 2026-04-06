@@ -19,7 +19,7 @@ class PromptTemplateInline(StackedInline):
 
     model = PromptTemplate
     extra = 1
-    fields = ["content", "is_duplicate_pool", "is_active"]
+    fields = ["content", "is_duplicate_pool", "document_type", "feature_tag_override", "is_active"]
 
 
 class FeatureInline(StackedInline):

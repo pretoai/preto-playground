@@ -123,6 +123,33 @@ PERSONAS = [
         "env_var": "PRETO_KEY_HIRINGCUBE_AKASH",
         "guardrails": None,
     },
+    {
+        "name": "Ashish",
+        "email": "ashish-playground@example.com",
+        "password": "PlaygroundTest123!",
+        "env_var": "PRETO_KEY_ASHISH",
+        # PII masking enabled in enforce mode for Phase 3.1 testing.
+        # Change guardrails_mode to "observe" to test detection-only behavior.
+        "guardrails": {
+            "guardrails_enabled": True,
+            "guardrails_mode": "enforce",
+            "guardrails_pii_enabled": True,
+            "document_pii_masking_enabled": True,
+        },
+    },
+    {
+        "name": "Ashish-SalesChat",
+        "email": "ashish.g@saleschat.pro",
+        "password": "SalesChat2026!",
+        "env_var": "PRETO_KEY_ASHISH_SALESCHAT",
+        # PII masking in enforce mode for SalesChat BFSI Phase 3.1 simulations.
+        "guardrails": {
+            "guardrails_enabled": True,
+            "guardrails_mode": "enforce",
+            "guardrails_pii_enabled": True,
+            "document_pii_masking_enabled": True,
+        },
+    },
 ]
 
 

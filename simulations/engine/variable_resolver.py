@@ -1,6 +1,6 @@
 """Variable resolver for template substitution.
 
-Supports 7 variable types:
+Supports 9 variable types:
 1. random_choice - Random selection from list
 2. random_int - Random integer in range
 3. random_float - Random float in range
@@ -8,6 +8,8 @@ Supports 7 variable types:
 5. uuid - Generate UUID
 6. timestamp - Current timestamp with format
 7. faker - Faker library method
+8. pattern - Generate string from regex-like pattern (uses rstr library)
+9. fake_indian_name - Realistic Indian name from hardcoded pool
 
 Also resolves ${ENV_VAR} references in API keys.
 """
@@ -22,6 +24,37 @@ from faker import Faker
 
 # Global faker instance
 fake = Faker()
+
+# Indian name pools — hardcoded for realistic BFSI simulation
+# Faker's Indian names aren't realistic enough for Presidio detection testing
+INDIAN_FIRST_NAMES = [
+    # Hindi/North Indian
+    "Rajesh", "Amit", "Suresh", "Ramesh", "Mahesh", "Dinesh", "Vikas", "Rohit",
+    "Sanjay", "Ajay", "Vijay", "Arun", "Deepak", "Rakesh", "Pradeep",
+    # Female
+    "Priya", "Sunita", "Anita", "Kavita", "Geeta", "Rekha", "Pooja", "Neha",
+    "Ritu", "Sapna", "Shilpa", "Divya", "Anjali", "Meena", "Lata",
+    # South Indian
+    "Arjun", "Karthik", "Venkat", "Suresh", "Prasad", "Ravi", "Srikanth",
+    # Bengali
+    "Subhash", "Dipankar", "Sandip", "Supriyo", "Tanmoy",
+    # Marathi
+    "Sachin", "Ganesh", "Nikhil", "Omkar", "Swapnil",
+]
+
+INDIAN_LAST_NAMES = [
+    # Common Hindi surnames
+    "Kumar", "Sharma", "Singh", "Gupta", "Verma", "Mishra", "Pandey", "Tiwari",
+    "Yadav", "Joshi", "Dubey", "Srivastava", "Shukla", "Pathak", "Tripathi",
+    # Gujarati/Rajasthani
+    "Patel", "Shah", "Mehta", "Desai", "Jain", "Agarwal", "Bansal", "Goyal",
+    # South Indian
+    "Reddy", "Naidu", "Pillai", "Nair", "Menon", "Iyer", "Rao", "Rajan",
+    # Bengali
+    "Chatterjee", "Mukherjee", "Banerjee", "Das", "Bose",
+    # Marathi/Maharashtra
+    "Kulkarni", "Deshpande", "Joshi", "Patil", "More",
+]
 
 # Counter for sequential variables (scoped key, not just variable name)
 _sequential_counters: dict[str, int] = {}
@@ -79,6 +112,26 @@ def resolve_variable(
         # Call faker method dynamically
         faker_method = getattr(fake, method)
         return str(faker_method())
+
+    elif variable_type == "pattern":
+        # Generate a string matching a regex-like pattern using rstr.
+        # rstr supports basic character classes and quantifiers.
+        # Complex regex (lookahead/lookbehind) is NOT supported.
+        # Patterns used for Indian PII (PAN, Aadhaar, IFSC) are all basic — safe.
+        import rstr  # type: ignore[import-untyped]
+
+        return rstr.xeger(config["pattern"])
+
+    elif variable_type == "fake_indian_name":
+        # Generate realistic Indian name from hardcoded pool.
+        # Faker's Indian names aren't realistic enough for Presidio detection testing.
+        subtype = config.get("subtype", "full")  # full | first | last
+        if subtype == "first":
+            return random.choice(INDIAN_FIRST_NAMES)
+        elif subtype == "last":
+            return random.choice(INDIAN_LAST_NAMES)
+        else:
+            return f"{random.choice(INDIAN_FIRST_NAMES)} {random.choice(INDIAN_LAST_NAMES)}"
 
     else:
         raise ValueError(f"Unknown variable type: {variable_type}")

@@ -348,6 +348,12 @@ class SimulationRunner:
                     "injection": 0,
                     "toxicity": 0,
                 },
+                "pii": {
+                    "requests_with_pii": 0,
+                    "total_entities_detected": 0,
+                    "entity_breakdown": {},
+                    "pii_actions": {},
+                },
             }
 
         # Create semaphore for concurrency control
@@ -427,6 +433,12 @@ class SimulationRunner:
                     forced_environment=forced_environment,
                 )
 
+                # Inject prompt-template-level header overrides (Phase 3.1)
+                if prompt_template.document_type:
+                    http_request["headers"]["X-Preto-Document-Type"] = prompt_template.document_type
+                if prompt_template.feature_tag_override:
+                    http_request["headers"]["X-Preto-Feature"] = prompt_template.feature_tag_override
+
                 # Execute request (streaming or standard)
                 start_time = time.time()
                 if http_request["body"].get("stream"):
@@ -462,6 +474,23 @@ class SimulationRunner:
                         grail["injection"] += 1
                     if "toxicity" in guardrail_categories:
                         grail["toxicity"] += 1
+
+                # Parse and accumulate PII masking response headers (Phase 3.1)
+                pii_detected = response_headers.get("x-preto-guardrail-pii-detected", "false") == "true"
+                pii_count = int(response_headers.get("x-preto-guardrail-pii-count", "0") or "0")
+                pii_entities_raw = response_headers.get("x-preto-guardrail-pii-entities", "")
+                pii_entities = [e.strip() for e in pii_entities_raw.split(",") if e.strip()]
+                pii_action = response_headers.get("x-preto-guardrail-pii-action", "none")
+
+                pii_stats = self.results[feature.tag]["pii"]
+                if pii_detected:
+                    pii_stats["requests_with_pii"] += 1
+                    pii_stats["total_entities_detected"] += pii_count
+                    for entity_type in pii_entities:
+                        if entity_type not in pii_stats["entity_breakdown"]:
+                            pii_stats["entity_breakdown"][entity_type] = {"detected": 0}
+                        pii_stats["entity_breakdown"][entity_type]["detected"] += 1
+                pii_stats["pii_actions"][pii_action] = pii_stats["pii_actions"].get(pii_action, 0) + 1
 
                 # Handle guardrail-blocked 403 (not a proxy/provider error)
                 if status == 403:
@@ -809,12 +838,36 @@ class SimulationRunner:
             agg["category_breakdown"]["injection"] += grail.get("injection", 0)
             agg["category_breakdown"]["toxicity"] += grail.get("toxicity", 0)
 
+        # Aggregate PII masking metrics across all features (Phase 3.1)
+        pii_agg: dict = {
+            "requests_with_pii": 0,
+            "total_entities_detected": 0,
+            "entity_breakdown": {},
+            "clean_requests": 0,
+            "pii_actions": {},
+        }
+        for stats in self.results.values():
+            pii = stats.get("pii", {})
+            pii_agg["requests_with_pii"] += pii.get("requests_with_pii", 0)
+            pii_agg["total_entities_detected"] += pii.get("total_entities_detected", 0)
+            for entity_type, counts in pii.get("entity_breakdown", {}).items():
+                if entity_type not in pii_agg["entity_breakdown"]:
+                    pii_agg["entity_breakdown"][entity_type] = {"detected": 0}
+                pii_agg["entity_breakdown"][entity_type]["detected"] += counts.get("detected", 0)
+            for action, count in pii.get("pii_actions", {}).items():
+                pii_agg["pii_actions"][action] = pii_agg["pii_actions"].get(action, 0) + count
+        pii_agg["clean_requests"] = max(
+            0, self.run.total_requests - pii_agg["requests_with_pii"]
+        )
+
         # Update run fields
         self.run.successful_requests = self.success_count
         self.run.failed_requests = self.error_count
         self.run.feature_breakdown = self.results
         if agg["total_scanned"] > 0:
             self.run.guardrail_results = agg
+        if pii_agg["requests_with_pii"] > 0:
+            self.run.pii_results = pii_agg
 
         # Save to database (use sync_to_async for sync DB operations)
         await sync_to_async(
@@ -825,6 +878,7 @@ class SimulationRunner:
                     "feature_breakdown",
                     "error_log",
                     "guardrail_results",
+                    "pii_results",
                 ]
             )
         )()

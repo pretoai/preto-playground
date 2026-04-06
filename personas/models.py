@@ -285,6 +285,26 @@ class PromptTemplate(models.Model):
         help_text="Whether this prompt is part of the duplicate injection pool",
     )
 
+    # PII masking context (Phase 3.1)
+    document_type = models.CharField(
+        max_length=50,
+        null=True,
+        blank=True,
+        help_text=(
+            "Value for X-Preto-Document-Type header. "
+            "e.g., 'bank_statement', 'passport', 'pan_card_verify'"
+        ),
+    )
+    feature_tag_override = models.CharField(
+        max_length=50,
+        null=True,
+        blank=True,
+        help_text=(
+            "Override the feature's default tag for X-Preto-Feature header. "
+            "Used for Level 3 rule testing (e.g., 'pan-verification')."
+        ),
+    )
+
     # Metadata
     is_active = models.BooleanField(
         default=True, help_text="Whether this prompt is used in simulations"
@@ -327,6 +347,8 @@ class Variable(models.Model):
         ("uuid", "UUID"),
         ("timestamp", "Timestamp"),
         ("faker", "Faker"),
+        ("pattern", "Pattern (regex-based)"),
+        ("fake_indian_name", "Fake Indian Name"),
     ]
     variable_type = models.CharField(max_length=20, choices=VARIABLE_TYPE_CHOICES)
 

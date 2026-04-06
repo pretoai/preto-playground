@@ -95,6 +95,31 @@ def generate_summary(run: SimulationRun) -> str:
             f"Toxicity: {gr.get('toxicity_detections', 0)}"
         )
 
+    # PII masking results (Phase 3.1)
+    if run.pii_results and run.pii_results.get("requests_with_pii", 0) > 0:
+        pr = run.pii_results
+        total = run.total_requests
+        with_pii = pr.get("requests_with_pii", 0)
+        clean = pr.get("clean_requests", 0)
+        pct = (with_pii / total * 100) if total > 0 else 0.0
+        lines.append(f"\nPII Masking Summary:")
+        lines.append(f"  Requests with PII detected: {with_pii} / {total} ({pct:.1f}%)")
+        lines.append(f"  Total PII entities detected: {pr.get('total_entities_detected', 0)}")
+        lines.append(f"  Clean requests (no PII):     {clean} / {total}")
+
+        entity_breakdown = pr.get("entity_breakdown", {})
+        if entity_breakdown:
+            lines.append(f"\n  Entity Type Breakdown:")
+            for entity_type, counts in sorted(entity_breakdown.items()):
+                detected = counts.get("detected", 0)
+                lines.append(f"    {entity_type:<20} {detected:>4} detected")
+
+        pii_actions = pr.get("pii_actions", {})
+        if pii_actions:
+            lines.append(f"\n  PII Action Distribution:")
+            for action, count in sorted(pii_actions.items()):
+                lines.append(f"    {action:<12} {count:>4} requests")
+
     # Errors
     if run.error_log:
         lines.append(f"\nErrors ({len(run.error_log)}):")

@@ -81,6 +81,26 @@ class SimulationRun(models.Model):
             '"toxicity_detections": N, "category_breakdown": {...}}'
         ),
     )
+    pii_results = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            'PII masking aggregates (Phase 3.1): {"requests_with_pii": N, '
+            '"total_entities_detected": N, '
+            '"entity_breakdown": {"PAN": {"detected": N}, ...}, '
+            '"clean_requests": N, "pii_actions": {"masked": N, "none": N}}'
+        ),
+    )
+    trace_results = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text=(
+            'Request trace verification results (Phase 3.1): '
+            '{"requests_with_trace_data": N, "avg_auth_ms": F, '
+            '"avg_pii_masking_ms": F, "avg_provider_ms": F, '
+            '"headers_captured": N, "completion_stored": N}'
+        ),
+    )
 
     # Timing
     started_at = models.DateTimeField(
