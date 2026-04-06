@@ -710,23 +710,55 @@ class SimulationRunner:
     async def _send_standard_request(
         self, client: httpx.AsyncClient, http_request: dict[str, Any]
     ) -> tuple[int, str, dict[str, str]]:
-        """Send a standard (non-streaming) HTTP request.
+        """Send a standard (non-streaming) HTTP request with 429 retry/backoff.
+
+        Retries up to 4 times on 429 responses. Respects the Retry-After header
+        when present; otherwise uses exponential backoff (2s, 4s, 8s, 16s).
 
         Returns:
             (http_status, response_text, response_headers)
         """
-        response = await client.post(
-            http_request["url"],
-            headers=http_request["headers"],
-            json=http_request["body"],
-            timeout=120.0,
-        )
-        body = response.text
-        headers = dict(response.headers)
-        # Only raise for non-guardrail errors (403 guardrail blocks handled by caller)
-        if response.status_code != 403:
-            response.raise_for_status()
-        return response.status_code, body, headers
+        max_retries = 4
+        base_delay = 2.0
+
+        for attempt in range(max_retries + 1):
+            response = await client.post(
+                http_request["url"],
+                headers=http_request["headers"],
+                json=http_request["body"],
+                timeout=120.0,
+            )
+
+            if response.status_code == 429 and attempt < max_retries:
+                # Respect Retry-After header if the upstream sends one
+                retry_after_raw = (
+                    response.headers.get("retry-after")
+                    or response.headers.get("x-ratelimit-reset-requests")
+                )
+                if retry_after_raw:
+                    try:
+                        delay = float(retry_after_raw)
+                    except ValueError:
+                        delay = base_delay * (2 ** attempt)
+                else:
+                    delay = base_delay * (2 ** attempt)
+
+                print(
+                    f"  ⏳ 429 rate-limited (attempt {attempt + 1}/{max_retries + 1}), "
+                    f"retrying in {delay:.0f}s — {http_request['url']}"
+                )
+                await asyncio.sleep(delay)
+                continue
+
+            body = response.text
+            headers = dict(response.headers)
+            # Only raise for non-guardrail errors (403 guardrail blocks handled by caller)
+            if response.status_code != 403:
+                response.raise_for_status()
+            return response.status_code, body, headers
+
+        # All retries exhausted — return the last 429 response as a failure
+        return response.status_code, response.text, dict(response.headers)
 
     async def _send_streaming_request(
         self, client: httpx.AsyncClient, http_request: dict[str, Any]

@@ -399,7 +399,7 @@ HIRINGCUBE_DATA = {
             "weight": 25,
             "streaming": False,
             "temperature": 0.1,
-            "max_tokens": 600,
+            "max_tokens": 8000,  # Pro thinking tokens consume 2000-5000 before output; 600 caused empty responses
             "system_prompt": (
                 "You are an expert recruiter AI. Given the parsed resume data and job requirements "
                 "below, provide a quality score (0-100) and detailed multi-dimensional analysis "

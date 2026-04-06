@@ -268,6 +268,17 @@ class SimulationRunAdmin(ModelAdmin):
 
         return super().change_view(request, object_id, form_url, extra_context)
 
+    def delete_queryset(self, request, queryset):
+        """Delete runs and their request logs (FK cascade not handled by bulk delete)."""
+        run_ids = list(queryset.values_list("id", flat=True))
+        SimulationRequestLog.objects.filter(run_id__in=run_ids).delete()
+        queryset.delete()
+
+    def delete_model(self, request, obj):
+        """Delete a single run and its request logs."""
+        obj.request_logs.all().delete()
+        obj.delete()
+
     # Bulk actions
     actions = ['run_selected_simulations']
 

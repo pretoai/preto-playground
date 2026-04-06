@@ -325,7 +325,7 @@ def build_gemini_request(
         headers.update(extra_headers)
 
     return {
-        "url": "/v1/gemini/chat/completions",
+        "url": "/v1/gemini-openai/chat/completions",
         "headers": headers,
         "body": body,
     }
