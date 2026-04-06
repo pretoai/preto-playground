@@ -90,6 +90,34 @@ MODEL_PRICING: dict[str, ModelPricing] = {
         "output_per_1k": 0.00125,
     },
     # -------------------------------------------------------------------------
+    # Google Gemini (as of 2025-2026, per 1K tokens)
+    # Note: gemini-2.5-pro/flash have thinking token cost equal to output_per_1k
+    # -------------------------------------------------------------------------
+    "gemini-2.5-pro": {
+        "input_per_1k": 0.00125,   # $1.25/1M input tokens (<=200K ctx)
+        "output_per_1k": 0.01,     # $10/1M output tokens (non-thinking)
+    },
+    "gemini-2.5-flash": {
+        "input_per_1k": 0.000075,  # $0.075/1M input tokens
+        "output_per_1k": 0.0003,   # $0.30/1M output tokens (non-thinking)
+    },
+    "gemini-2.5-flash-lite": {
+        "input_per_1k": 0.00001,   # $0.01/1M input tokens
+        "output_per_1k": 0.00004,  # $0.04/1M output tokens
+    },
+    "gemini-1.5-pro": {
+        "input_per_1k": 0.00125,
+        "output_per_1k": 0.005,
+    },
+    "gemini-1.5-flash": {
+        "input_per_1k": 0.000075,
+        "output_per_1k": 0.0003,
+    },
+    "gemini-1.5-flash-8b": {
+        "input_per_1k": 0.0000375,
+        "output_per_1k": 0.00015,
+    },
+    # -------------------------------------------------------------------------
     # Meta LLaMA 3.x — pricing via Together AI / NVIDIA NIM (per 1K tokens)
     # Both bare ('llama-3.1-70b') and NVIDIA-prefixed ('meta-llama-3.1-70b')
     # variants are listed so prefix matching works for either naming convention.

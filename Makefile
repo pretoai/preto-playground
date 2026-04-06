@@ -1,4 +1,4 @@
-.PHONY: setup migrate admin serve setup-workspaces load-personas load-phase2-personas sync-phase2-personas run estimate verify load-guardrail-persona load-comparison-persona load-querysafe patch-phase2-personas seed-forecasts verify-guardrails verify-forecasts verify-all-phase2 test lint format clean
+.PHONY: setup migrate admin serve setup-workspaces load-personas load-phase2-personas sync-phase2-personas run estimate verify load-guardrail-persona load-comparison-persona load-querysafe load-hiringcube patch-phase2-personas seed-forecasts verify-guardrails verify-forecasts verify-all-phase2 test lint format clean
 
 PYTHON = uv run python
 
@@ -55,6 +55,9 @@ load-comparison-persona:
 
 load-querysafe:
 	$(PYTHON) manage.py load_querysafe_persona $(if $(RESET),--reset)
+
+load-hiringcube:
+	$(PYTHON) manage.py load_hiringcube_persona $(if $(RESET),--reset)
 
 patch-phase2-personas:
 	$(PYTHON) manage.py patch_phase2_personas $(if $(DRY_RUN),--dry-run) $(if $(PERSONA),--persona $(PERSONA))
